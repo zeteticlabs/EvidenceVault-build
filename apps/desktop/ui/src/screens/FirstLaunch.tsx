@@ -57,8 +57,8 @@ export function FirstLaunch() {
               <span>
                 <span className="promise-title">Stays on this computer</span>
                 <span className="promise-text">
-                  Evidence Vault never sends your case anywhere. It goes online only if you press Download for the optional AI helper,
-                  and then only to fetch one file. Your messages, documents, questions and answers stay on this computer. There is no
+                  Evidence Vault never sends your case anywhere. It goes online only if you press Download for an optional helper (the AI
+                  helper or voice-note listening), and then only to fetch that helper's files. Your messages, documents, questions and answers stay on this computer. There is no
                   cloud and no account.
                 </span>
               </span>

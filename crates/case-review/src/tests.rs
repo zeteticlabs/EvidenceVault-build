@@ -87,13 +87,13 @@ fn the_typical_case_estimate_matches_section_8() {
         questions: 8,
     };
     let base = estimate_seconds(&counts, &DEFAULT_SPEED);
-    // About 6 h 35 min of work at the CI runner's speed.
-    assert!((base - 23_628.0).abs() < 5.0, "{base}");
+    // About 5 h 35 min of work at the 4-thread CI speed x1.5 (run 47138566894).
+    assert!((base - 20_083.2).abs() < 5.0, "{base}");
     let range = estimate(&counts, &DEFAULT_SPEED);
-    // "about 7 to 10 hours": 7 h 0 min to 10 h 0 min, rounded outward to 15 minutes.
-    assert_eq!(range.low_s, 7.0 * 3600.0);
-    assert_eq!(range.high_s, 10.0 * 3600.0);
-    assert!(longer_than_a_night(&range));
+    // "about 6 to 8½ hours", rounded outward to 15 minutes: one night.
+    assert_eq!(range.low_s, 6.0 * 3600.0);
+    assert_eq!(range.high_s, 8.5 * 3600.0);
+    assert!(!longer_than_a_night(&range));
 
     // Stage by stage, as the table in section 8 says.
     let stage = |w: WorkLeft| work_seconds(&w, &DEFAULT_SPEED) / 60.0;
@@ -102,19 +102,19 @@ fn the_typical_case_estimate_matches_section_8() {
         question_instructions: true,
         ..WorkLeft::default()
     });
-    assert!((q - 40.0).abs() < 0.5, "{q}");
+    assert!((q - 34.5).abs() < 0.5, "{q}");
     let m = stage(WorkLeft {
         batches: 84.0,
         month_instructions: true,
         ..WorkLeft::default()
     });
-    assert!((m - 347.3).abs() < 0.5, "{m}");
+    assert!((m - 292.2).abs() < 0.5, "{m}");
     let v = stage(WorkLeft {
         voice_minutes: 30.0,
         speech_load: true,
         ..WorkLeft::default()
     });
-    assert!((v - 4.6).abs() < 0.05, "{v}");
+    assert!((v - 5.68).abs() < 0.05, "{v}");
 }
 
 #[test]
@@ -127,7 +127,10 @@ fn estimate_skips_what_does_not_apply_and_rounds_outward() {
         ..OvernightCounts::default()
     };
     let base = estimate_seconds(&voice, &DEFAULT_SPEED);
-    assert!((base - (4.1 + 3.0 * 9.04)).abs() < 1e-9);
+    assert!(
+        (base - (DEFAULT_SPEED.speech_load_s + 3.0 * DEFAULT_SPEED.s_per_audio_minute)).abs()
+            < 1e-9
+    );
     let r = estimate(&voice, &DEFAULT_SPEED);
     assert_eq!((r.low_s, r.high_s), (0.0, 300.0));
     // Under an hour: 5-minute steps.

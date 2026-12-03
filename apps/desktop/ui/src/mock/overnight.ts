@@ -104,12 +104,12 @@ export interface OvernightCaseState {
 export const DEFAULT_SPEED: SpeedProfile = {
   source: "Defaults",
   measured_utc: null,
-  s_per_1k_prompt_tokens: 100.6,
+  s_per_1k_prompt_tokens: 81.5,
   s_per_generated_token: 0.228,
-  s_per_audio_minute: 9.04,
-  s_per_document_page: 3.0,
-  assistant_load_s: 22.8,
-  speech_load_s: 4.1,
+  s_per_audio_minute: 11.25,
+  s_per_document_page: 4.5,
+  assistant_load_s: 3.9,
+  speech_load_s: 3.45,
   threads: 4,
 };
 

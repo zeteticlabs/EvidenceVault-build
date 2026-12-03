@@ -20,19 +20,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{DurationRange, OvernightCounts, SpeedProfile, SpeedSource};
 
-/// Per-unit defaults until her own speed test: the CI benchmark (section 8, run 47062283093,
-/// the slower of two runs on a 2-thread runner, so x1.0 for her 4-thread laptop). `threads`
-/// is the runner's thread count the numbers were measured with.
+/// Per-unit defaults until her own speed test: the CI benchmark on a 4-thread runner (run
+/// 47138566894, section 8) times 1.5 for a 15 W laptop chip. `threads` is the thread count
+/// the numbers stand for.
 pub const DEFAULT_SPEED: SpeedProfile = SpeedProfile {
     source: SpeedSource::Defaults,
     measured_utc: None,
-    s_per_1k_prompt_tokens: 100.6,
+    s_per_1k_prompt_tokens: 81.5,
     s_per_generated_token: 0.228,
-    s_per_audio_minute: 9.04,
-    s_per_document_page: 3.0,
-    assistant_load_s: 22.8,
-    speech_load_s: 4.1,
-    threads: 2,
+    s_per_audio_minute: 11.25,
+    s_per_document_page: 4.5,
+    assistant_load_s: 3.9,
+    speech_load_s: 3.45,
+    threads: 4,
 };
 
 /// The speed check takes about two minutes, while a thin laptop's processor still runs at its

@@ -57,8 +57,8 @@ case is sent.
   8 common questions answered with sources, notes for each month, and messages worth a look
   for patterns (from both parents, described, never labelled; whether they amount to anything
   is for the court). Before it starts it shows what it will do, how long it takes on this
-  computer (a typical case of 10,000 messages: about 7 to 10 hours of work on a CPU-only
-  Windows laptop, which is one long night or two; when the top of the range is over 9 hours the
+  computer (a typical case of 10,000 messages: about 6 to 8½ hours on a CPU-only
+  Windows laptop, one night; when the top of the range is over 9 hours the
   card says "This takes about two nights on this computer" and lays out tonight, tomorrow
   morning and tomorrow night) and what it needs. It will not start a download that cannot fit
   on the drive, and pauses before one with plain words if the drive filled up since. It keeps

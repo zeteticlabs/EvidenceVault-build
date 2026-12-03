@@ -1469,3 +1469,16 @@ Round 2 (2026-12-03, review findings on her screen size and her first nights):
    heartbeat also watches that drive and pauses with `MODELS_DISK_LOW_REASON` under 500 MB.
 4. **Lever 1 / lever 2 (section 8)** are still the owner's decision; nothing changed in what
    stage 5 reads.
+
+
+### Update, Dec 3: benchmark on a 4-thread runner
+
+Run 47138566894 (public build copy, windows-latest with 4 logical CPUs, AMD) measured 18.6 prompt
+tokens/s, 6.6 generated tokens/s, speech at 0.125x real time and a 2.6 s model load. Times 1.5
+for a 15 W laptop chip, these are now `DEFAULT_SPEED`: 81.5 s per 1,000 prompt tokens, 0.228 s
+per generated token, 11.25 s per audio minute, 4.5 s per document page, loads 3.9 s and 3.45 s.
+The typical case (10k messages, 84 batches, 40 voice notes, 30 pages) is now about 5 h 35 min
+of work, shown as **about 6 to 8½ hours**: one night, under the 9-hour two-night threshold.
+Stages: questions 34.5 min, month-by-month and patterns 292.2 min, voice notes 5.7 min.
+The earlier 2-thread numbers above overstated her time. Her own speed check still replaces
+these defaults on first use.

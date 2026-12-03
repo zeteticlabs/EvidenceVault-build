@@ -88,12 +88,11 @@ How long it takes, on a laptop like an Intel Core i7 with 16 GB of memory and no
   for voice notes). That takes about 10 to 45 minutes, depending on your internet. Stay until
   the download finishes if you can; after that you can go to bed. Then it spends about 2 minutes
   checking this PC's speed.
-- **A small case** (a few thousand messages): about **3½ to 6 hours**, one night.
+- **A small case** (a few thousand messages): about **3 to 5 hours**, one night.
 - **A typical case** (about 10,000 messages over a year and a half, 40 voice notes): about
-  **7 to 10 hours** of work. That is one long night if you start early in the evening, and
-  often **two nights**. The screen shows the range for your own case before you start, and it
-  gets more exact after the speed check.
-- **A big case** (12,000 messages or more) takes **two nights** or more on a laptop like this.
+  **6 to 8½ hours**. That is one night if you start in the evening. The screen shows the range
+  for your own case before you start, and it gets more exact after the speed check.
+- **A big case** (more than about 11,000 messages) can take **two nights** on a laptop like this.
 
 When it needs more than one night, the card says so at the top ("This takes about two nights
 on this computer") and gives you a plan:
