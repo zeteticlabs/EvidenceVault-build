@@ -572,7 +572,7 @@ export function VoiceTranscript({ sha256 }: { sha256: string }) {
   if (t === null) {
     return (
       <p className="meta">
-        Not turned into text yet. Turn on “Transcribe voice notes” in Settings, or the overnight review will listen to it.
+        Not turned into text yet. Turn on “Listen to voice notes and recordings” in Settings, or the overnight review will listen to it.
       </p>
     );
   }

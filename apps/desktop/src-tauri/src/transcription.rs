@@ -938,7 +938,7 @@ impl Core {
         }
         if !lock(&self.config).transcribe.enabled {
             return Err(ApiError::invalid(
-                "Turn on \"Transcribe voice notes\" in Settings first.",
+                "Turn on \"Listen to voice notes and recordings\" in Settings first.",
             ));
         }
         if !self.speech_model_present() {

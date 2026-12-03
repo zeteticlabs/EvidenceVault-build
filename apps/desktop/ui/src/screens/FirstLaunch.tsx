@@ -14,7 +14,7 @@ export function lockShortcutWords(mac: boolean): string {
 
 /** The first window's headline (docs/RECORDINGS.md 1.1a: it must say the app takes recordings). */
 export const FIRST_HEADLINE = "Your messages, recordings and documents, ready for your lawyer";
-/** The short line under the lede. */
+/** Part of the lede: where recordings come from. */
 export const VOICE_MEMOS_LINE = "Voice Memos come from the same iPhone backup, or you can add recording files.";
 
 /** Screen 1: what the app does and never does; not legal advice. */
@@ -45,11 +45,18 @@ export function FirstLaunch() {
           {FIRST_HEADLINE}
         </h1>
         <p className="lede" style={{ fontSize: 16 }}>
-          This app copies messages and recordings from your own iPhone backup, and the documents and recording files you
-          choose, into a locked case on this computer, then turns what you pick into numbered PDF exhibits with a record
-          that they weren't changed.
+          This app copies your messages, recordings and documents into a locked case on this computer, then turns what you
+          pick into numbered PDF exhibits with a record that they weren't changed. {VOICE_MEMOS_LINE}
         </p>
-        <p className="meta welcome-memos">{VOICE_MEMOS_LINE}</p>
+
+        {/* Above the promises, so it shows above the pinned button at 768 px height too. */}
+        <section aria-labelledby="advice-title" className="soft-note">
+          <h2 id="advice-title" style={{ fontSize: 14, display: "inline" }}>
+            This is not legal advice.
+          </h2>{" "}
+          The app organizes evidence. It can't tell you what to use or how a court will see it. Talk to your lawyer
+          about what to collect and share.
+        </section>
 
         <section aria-labelledby="never-title">
           <h2 id="never-title" className="sr-only">
@@ -99,14 +106,6 @@ export function FirstLaunch() {
               </span>
             </li>
           </ul>
-        </section>
-
-        <section aria-labelledby="advice-title" className="soft-note">
-          <h2 id="advice-title" style={{ fontSize: 14, display: "inline" }}>
-            This is not legal advice.
-          </h2>{" "}
-          The app organizes evidence. It can't tell you what to use or how a court will see it. Talk to your lawyer
-          about what to collect and share.
         </section>
 
         {/* Pinned to the bottom of the window so the next step shows at 768 px height too. */}

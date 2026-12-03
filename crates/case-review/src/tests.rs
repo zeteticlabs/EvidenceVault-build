@@ -272,6 +272,31 @@ fn recording_turns_in_the_month_pass() {
     assert!(check_batch(flag, ub).flags.is_empty());
     let note = r#"NOTE: Voice 2 (not confirmed) said "you won't see the kids" [S2]."#;
     assert_eq!(check_batch(note, ub).notes.len(), 1);
+    // Who said a recorded quote is checked on every NOTE (RECORDINGS.md 5.2): an unconfirmed
+    // voice is never named, and her own turn is never put in Alex's mouth.
+    for bad in [
+        r#"NOTE: Alex Example said "you won't see the kids" [S2]."#,
+        r#"NOTE: Alex threatened that she would not see the kids [S2]."#,
+        r#"NOTE: The other parent yelled "you won't see the kids" [S2]."#,
+        r#"NOTE: You said "you won't see the kids" [S2]."#,
+    ] {
+        let r = check_batch(bad, ub);
+        assert!(r.notes.is_empty(), "kept {bad}");
+        assert_eq!(r.notes_dropped, 1, "{bad}");
+    }
+    for bad in [
+        r#"NOTE: Alex yelled "Can you bring them back by six on Sunday" [S1]."#,
+        r#"NOTE: "Can you bring them back by six on Sunday," said Alex [S1]."#,
+    ] {
+        assert!(check_batch(bad, b).notes.is_empty(), "kept {bad}");
+    }
+    // Right speakers are kept.
+    for good in [
+        r#"NOTE: You asked "Can you bring them back by six on Sunday" [S1] and Alex replied "you won't see the kids" [S2]."#,
+        r#"NOTE: Alex threatened that she would not see the kids [S2]."#,
+    ] {
+        assert_eq!(check_batch(good, b).notes.len(), 1, "dropped {good}");
+    }
     // Her decision changes the fingerprint (the month is read again).
     assert_ne!(unconfirmed[0].fingerprint, months[0].fingerprint);
     // No recorded time: left out of every month.
@@ -487,6 +512,10 @@ fn metrics_for_ten_thousand_messages_are_fast() {
 // ------------------------------------------------------------------ review and copy
 
 fn review() -> MorningReview {
+    assemble(review_input())
+}
+
+fn review_input() -> AssembleInput {
     let b = march_batch();
     let r = check_batch(
         "NOTE: You asked to swap the weekend. [S1]\n\
@@ -507,8 +536,9 @@ fn review() -> MorningReview {
         decided_utc: None,
         from_transcript: false,
     };
-    assemble(AssembleInput {
+    AssembleInput {
         case_safety: false,
+        safety_only_in_recordings: false,
         run_id: "run-1".into(),
         finished_utc: at(2024, 6, 1, 6, 10),
         model_name: "Standard (Gemma 4 E4B)".into(),
@@ -543,7 +573,7 @@ fn review() -> MorningReview {
         left_out: 7,
         recordings: ReviewRecordings::default(),
         stopped_early: true,
-    })
+    }
 }
 
 #[test]
@@ -570,6 +600,54 @@ fn the_review_summary_is_made_from_counts() {
     );
     assert!(!r.safety);
     assert_eq!(count(1_234_567), "1,234,567");
+}
+
+/// Her recordings are in the summary, and "Who is speaking?" comes first after safety.
+#[test]
+fn the_summary_names_recordings_and_who_is_speaking() {
+    let rec = |id: &str| RecordingRef {
+        id: id.into(),
+        title: "Phone call".into(),
+        shown_utc: None,
+        duration_ms: Some(60_000),
+    };
+    let mut input = review_input();
+    input.recordings = ReviewRecordings {
+        listened: 2,
+        awaiting_names: vec![rec("r1")],
+        ..ReviewRecordings::default()
+    };
+    let r = assemble(input.clone());
+    assert_eq!(
+        r.summary.headline,
+        "Overnight the app read 9,812 messages from 1 month and listened to 2 recordings."
+    );
+    assert!(
+        r.summary
+            .found
+            .iter()
+            .any(|f| f == "2 recordings turned into text, with the voices told apart.")
+    );
+    assert_eq!(
+        r.summary.look_first[0].label,
+        "Who is speaking? 1 recording needs you"
+    );
+    assert_eq!(r.summary.look_first[0].section, ReviewSection::Recordings);
+
+    // A danger cue only in a recording points at the recordings, in words that fit.
+    input.case_safety = true;
+    input.safety_only_in_recordings = true;
+    let r = assemble(input.clone());
+    assert_eq!(
+        r.summary.look_first[0].label,
+        "Some of your records mention harm or danger. Help is listed at the top."
+    );
+    assert_eq!(r.summary.look_first[0].section, ReviewSection::Recordings);
+    input.safety_only_in_recordings = false;
+    assert_eq!(
+        assemble(input).summary.look_first[0].section,
+        ReviewSection::Patterns
+    );
 }
 
 #[test]

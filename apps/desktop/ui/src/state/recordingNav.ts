@@ -8,22 +8,32 @@ import type { CaseScreen } from "./app.ts";
 
 let from: CaseScreen = "timeline";
 let search: string | null = null;
+let autoplay = false;
+
+/** True once after a "Play from" button opened the page: the player starts on its own. */
+export function takeAutoplay(): boolean {
+  const on = autoplay;
+  autoplay = false;
+  return on;
+}
 
 /** Where the recording page goes back to, and the search words it opened with. */
 export function recordingReturn(): { from: CaseScreen; search: string | null } {
   return { from, search };
 }
 
-/** Opens a recording, at `ms` when given. */
+/** Opens a recording, at `ms` when given; `play` starts it there (a "Play from" button). */
 export function openRecording(
   go: (screen: CaseScreen, focusItem?: string | null) => void,
   back: CaseScreen,
   id: string,
   ms: number | null = null,
   searchText: string | null = null,
+  play = false,
 ): void {
   from = back;
   search = searchText;
+  autoplay = play;
   go("recording", ms === null ? id : `${id}@${Math.max(0, Math.round(ms))}`);
 }
 
@@ -39,6 +49,7 @@ export function openRecordingItem(
   if (!parseRecordingFocus(itemId)) return false;
   from = back;
   search = null;
+  autoplay = false;
   go("recording", itemId);
   return true;
 }

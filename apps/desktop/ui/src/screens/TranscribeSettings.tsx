@@ -1,5 +1,5 @@
 /**
- * Settings: "Transcribe voice notes" (docs/OVERNIGHT.md section 9, builder C). Off until she
+ * Settings: "Listen to voice notes and recordings" (docs/OVERNIGHT.md section 9, builder C). Off until she
  * chooses it. Turning it on downloads the speech files once (a JobCard before, during and
  * after), then voice notes can be listened to now or tonight in the overnight review. The
  * speech files' attribution is shown here.
@@ -21,13 +21,21 @@ export function mb(bytes: number): string {
   return `${Math.round(bytes / 1e6)} MB`;
 }
 
-/** One line for where things stand. */
+/** "3 of 5 voice notes" / "all 2 recordings": how much of one kind is turned into text. */
+function doneOf(done: number, total: number, noun: string): string {
+  return done >= total ? `all ${plural(total, noun)}` : `${done} of ${plural(total, noun)}`;
+}
+
+/** One line for where things stand (voice notes and recordings). */
 export function transcribeSummary(st: TranscribeStatus): string {
-  if (!st.model_present) return "Off. Voice notes stay as recordings until you turn this on.";
+  if (!st.model_present) return "Off. Voice notes and recordings stay as sound until you turn this on.";
   if (!st.enabled) return "Off. The speech files stay on this computer until you remove them.";
-  if (st.voice_notes_total === 0) return "On. This case has no voice notes yet.";
-  if (st.voice_notes_transcribed >= st.voice_notes_total) return `On. All ${plural(st.voice_notes_total, "voice note")} in this case are turned into text.`;
-  return `On. ${st.voice_notes_transcribed} of ${plural(st.voice_notes_total, "voice note")} in this case are turned into text.`;
+  const recTotal = st.recordings_total ?? 0;
+  const parts: string[] = [];
+  if (st.voice_notes_total > 0) parts.push(doneOf(st.voice_notes_transcribed, st.voice_notes_total, "voice note"));
+  if (recTotal > 0) parts.push(doneOf(st.recordings_listened ?? 0, recTotal, "recording"));
+  if (parts.length === 0) return "On. This case has no voice notes or recordings yet.";
+  return `On. Turned into text in this case: ${parts.join(", ")}.`;
 }
 
 export function TranscribeSection() {
@@ -102,10 +110,11 @@ export function TranscribeSection() {
   };
 
   const left = st ? st.voice_notes_total - st.voice_notes_transcribed : 0;
+  const recLeft = st ? (st.recordings_total ?? 0) - (st.recordings_listened ?? 0) : 0;
 
   return (
     <section className="section stack-sm" aria-labelledby="transcribe-h">
-      <h2 id="transcribe-h">Transcribe voice notes</h2>
+      <h2 id="transcribe-h">Listen to voice notes and recordings</h2>
       <p className="meta">
         Turns voice notes and recordings into text on this computer, so you can search them, read them in the timeline and add them to an
         exhibit, and tells the voices apart in recordings. Each transcript is marked as made by a machine.
@@ -132,9 +141,9 @@ export function TranscribeSection() {
               before={{
                 willDo: [
                   `Download the speech files (${gb(st.download_bytes)}, once)${st.speakers_download_bytes ? `, with the files that tell voices apart (${mb(st.speakers_download_bytes)})` : ""}`,
-                  st.voice_notes_total > 0
-                    ? `Then you can listen to the ${plural(st.voice_notes_total, "voice note")} in this case now, or tonight`
-                    : "Then voice notes you bring in later can be turned into text",
+                  st.voice_notes_total > 0 || (st.recordings_total ?? 0) > 0
+                    ? "Then the voice notes and recordings in this case can be listened to now, or tonight"
+                    : "Then voice notes and recordings you bring in later can be turned into text",
                 ],
                 duration: { low_s: 120, high_s: 900 },
                 durationNote: "Depends on your internet. You can use the app while it downloads.",
@@ -170,7 +179,11 @@ export function TranscribeSection() {
                 stop: { label: "Stop", onPress: () => cancelJob("speechDownload") },
               }}
               done={{
-                changes: ["The speech files are on this computer", "Transcribing voice notes is on"],
+                changes: [
+                  "The speech files are on this computer",
+                  "Listening to voice notes and recordings is on",
+                  ...(recLeft > 0 ? [`To listen to your recordings, open one from your timeline or step 1 and press Listen`] : []),
+                ],
                 needsYou: [],
                 next: left > 0
                   ? {

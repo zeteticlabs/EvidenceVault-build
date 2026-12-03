@@ -642,6 +642,8 @@ Every NOTE ends with the label of each item it is based on. Stop after the third
 Rules: describe, do not judge. Never call anyone abusive, a liar, a narcissist or unfit, and
 never say what anything means legally. Quote word for word or not at all. If nothing fits a
 category, write no FLAG. If there is nothing to note, write: NOTE: Nothing to note.
+A recorded conversation's speaker is the one shown on its line. A line whose speaker says
+"(not confirmed)" may be called only by that label, never by a name, "you", he, she or a role.
 
 ITEMS
 Each item is: [S#] HH:MM sender: text, under the date it was sent.
@@ -956,7 +958,7 @@ mirrors):
 | Command | args | result | Notes |
 |---|---|---|---|
 | `transcribe_status` | `{}` | `TranscribeStatus` | |
-| `transcribe_enable` | `{ enabled: boolean }` | `TranscribeStatus` | the Settings switch "Transcribe voice notes" |
+| `transcribe_enable` | `{ enabled: boolean }` | `TranscribeStatus` | the Settings switch "Listen to voice notes and recordings" |
 | `transcribe_download` | `{}` | `JobStarted` | events `transcribe-download-progress`, `transcribe-download-done` |
 | `transcribe_import_model` | `{ dir: string }` | `TranscribeStatus` | folder holding the 4 files |
 | `transcribe_remove_model` | `{}` | `null` | |
@@ -1239,7 +1241,7 @@ Owns:
 Owns everything under `apps/desktop/ui/**`: `ipc-types.ts`, `api.ts`, `mock/**`, `state/**`,
 `components/JobCard.tsx`, new screens `Overnight.tsx`, `MorningReview.tsx`, Patterns
 (inside the review, plus a "Patterns" view reachable from it with the metrics bars), the
-sidebar path, Case home, the Settings "Transcribe voice notes" opt-in with its download
+sidebar path, Case home, the Settings "Listen to voice notes and recordings" opt-in with its download
 JobCard and attribution, Make an exhibit's new options, transcripts under audio in the
 timeline (with the notice), the plain-word sweep of every existing screen, and
 `scripts/screenshots.ts` (new shots: path sidebar, before card, running, paused/continue card,

@@ -542,7 +542,7 @@ audit event payload.
 
 ### 4.1 Speaker models: pinned, downloaded with the speech files
 
-Same opt-in ("Transcribe voice notes" in Settings, `transcribe_enable`), same resumable,
+Same opt-in ("Listen to voice notes and recordings" in Settings, `transcribe_enable`), same resumable,
 SHA-256-checked `download_file`, same `transcribe_download` job (it fetches whatever is
 missing: a case that already has Parakeet downloads only these 36 MB) and
 `transcribe_import_model(dir)` (accepts a folder holding either set or both). Folder:
@@ -1085,7 +1085,7 @@ reloads with `force_windows: true` and seeks to the same second (fake audio elem
    speaker labels are machine-made, and under the list, whenever it holds a chosen recording,
    the consent note (`CONSENT_NOTE`, small, not blocking, no checkbox). Recordings whose time
    is not checked show "time not checked" in the list with the Edit link.
-9. Settings: the speaker files' size and attribution under "Transcribe voice notes".
+9. Settings: the speaker files' size and attribution under "Listen to voice notes and recordings".
 10. Words: her words only (GUIDED-FLOW 2): "recording", "tell the voices apart", "fingerprint";
     never "diarization", "embedding", "cluster", "model".
 

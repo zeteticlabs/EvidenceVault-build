@@ -19,6 +19,14 @@ import { formatCount, formatTime, plural } from "./format.ts";
 export const CONSENT_NOTE =
   "Some states require everyone in a conversation to agree to being recorded. Ask a lawyer or legal aid office before you use or share a recording.";
 
+/** When every voice is named and none is her: one plain line, never blocking, no legal words. */
+export const NOT_HER_VOICE_LINE = "You are not one of the voices in this recording. Ask a lawyer before you use or share it.";
+
+/** Every voice decided and none is "Me" or "Not sure": she is not one of the voices. */
+export function notHerVoice(voices: Array<{ decision: SpeakerChoiceView | null }>): boolean {
+  return voices.length > 0 && voices.every((v) => v.decision !== null && v.decision !== "Me" && v.decision !== "NotSure");
+}
+
 /** Above every transcript and in the exhibit (section 1.5, 5.3). */
 export const RECORDING_EXHIBIT_LINE = "Machine-made transcript and speaker labels: check them against the audio.";
 
@@ -187,19 +195,28 @@ export function namesNeededLine(n: number): string {
   return `Who is speaking? ${n === 1 ? "1 recording needs you" : `${formatCount(n)} recordings need you`}`;
 }
 
+/**
+ * Seconds of work per minute of sound, the same measured speeds as the overnight estimate
+ * (crates/case-review/src/estimate.rs DEFAULT_SPEED: listening 11.25 s + telling voices apart
+ * 9.915 s per audio minute), plus loading the speech files once.
+ */
+export const LISTEN_S_PER_MINUTE = 11.25 + 9.915;
+export const LISTEN_LOAD_S = 3.45;
+
 /** The before card of "Listen to them now" (section 1.2). */
 export function listenBefore(recs: RecordingSummary[]): { willDo: string[]; extra: string | null; duration: { low_s: number; high_s: number } } {
   const ms = recs.reduce((a, r) => a + (r.duration_ms ?? 0), 0);
   const minutes = Math.max(1, Math.ceil(ms / 60_000));
   const named = recs.filter((r) => r.state === "Named" || r.state === "NeedsNames").length;
-  // About 12 to 18 seconds of work per minute of sound on her laptop (speech + voices), never a best case.
+  // The overnight estimate's range, never a best case: [base x 1.1, base x 1.5].
+  const base = LISTEN_LOAD_S + minutes * LISTEN_S_PER_MINUTE;
   return {
     willDo: [
       `Listen to ${plural(recs.length, "recording")} (${soundWords(ms)} of sound) and tell the voices apart`,
       "Write down what was said, marked as made by the computer",
     ],
     extra: relistenLine(named),
-    duration: { low_s: Math.max(60, minutes * 12), high_s: Math.max(120, minutes * 18) },
+    duration: { low_s: Math.max(60, Math.round(base * 1.1)), high_s: Math.max(120, Math.round(base * 1.5)) },
   };
 }
 
@@ -260,13 +277,26 @@ export const VOICE_MEMOS_HOW_TO = [
   "Then choose Add recording files here.",
 ];
 
-export function listedNotInBackup(n: number): ThreeLines {
+/**
+ * Recordings the phone lists whose sound is not in the backup. `rest` ends the second line:
+ * "Everything else is listed above." in the picker, "Everything else came in." once copied,
+ * nothing when no other recording was found.
+ */
+export function listedNotInBackup(n: number, rest: string | null = null): ThreeLines {
   return {
     what: `${plural(n, "recording is", "recordings are")} listed on the phone, but ${n === 1 ? "its" : "their"} sound is not in this backup.`,
-    safe: `${n === 1 ? "It is" : "They are"} probably kept only in iCloud. Everything else came in.`,
+    safe: `${n === 1 ? "It is" : "They are"} probably kept only in iCloud.${rest ? ` ${rest}` : ""}`,
     button: "Add recording files",
   };
 }
+
+/** The Voice Memos list in a backup could not be read (not the same as none on the phone). */
+export const VOICE_MEMOS_UNREADABLE: ThreeLines & { next: string } = {
+  what: "The Voice Memos list in this backup could not be read.",
+  safe: "Nothing in your case was changed.",
+  next: "Try opening the backup again, or add the recording files yourself.",
+  button: "Add recording files",
+};
 
 export function notAudio(name: string): ThreeLines {
   return { what: `${name} could not be read as a recording.`, safe: "Your other recordings and your case are safe.", button: "Choose another file" };

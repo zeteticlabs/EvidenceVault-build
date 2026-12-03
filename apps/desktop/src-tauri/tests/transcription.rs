@@ -315,7 +315,7 @@ fn run_listens_saves_and_reports_progress() {
     let off = core.transcribe_run().expect_err("switch off");
     assert_eq!(code(&off), ErrorCode::InvalidInput);
     assert!(
-        off.message.contains("Transcribe voice notes"),
+        off.message.contains("Listen to voice notes and recordings"),
         "{}",
         off.message
     );

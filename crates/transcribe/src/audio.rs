@@ -336,7 +336,7 @@ impl TrackDecoder {
     ) -> Result<Decoded> {
         match self {
             TrackDecoder::Symphonia { decoder, buf } => {
-                out.gaps.see(packet);
+                out.fill_gap(packet)?;
                 match decoder.decode(packet) {
                     Ok(decoded) => {
                         let spec = *decoded.spec();
@@ -356,7 +356,10 @@ impl TrackDecoder {
                     Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                         Ok(Decoded::End)
                     }
-                    Err(_) => Ok(Decoded::Bad),
+                    Err(_) => {
+                        out.silence(packet.dur())?;
+                        Ok(Decoded::Bad)
+                    }
                 }
             }
             TrackDecoder::Opus {
@@ -368,7 +371,7 @@ impl TrackDecoder {
                 if packet.data.is_empty() {
                     return Ok(Decoded::Skip);
                 }
-                out.gaps.see(packet);
+                out.fill_gap(packet)?;
                 match decoder.decode_float(&packet.data, pcm, false) {
                     Ok(n) => {
                         let len = (n * *channels).min(pcm.len());
@@ -377,12 +380,18 @@ impl TrackDecoder {
                         out.push(&pcm[start..len], *channels, SAMPLE_RATE)?;
                         Ok(Decoded::Good)
                     }
-                    Err(_) => Ok(Decoded::Bad),
+                    Err(_) => {
+                        out.silence(packet.dur())?;
+                        Ok(Decoded::Bad)
+                    }
                 }
             }
         }
     }
 }
+
+/// Longest stretch of missing audio filled with silence (longer: a broken time stamp).
+const MAX_FILL_SECS: u64 = 600;
 
 /// Collects mono samples at the source rate and resamples them to 16 kHz as it goes.
 struct Mono16k<'a> {
@@ -409,16 +418,20 @@ struct Gaps {
 }
 
 impl Gaps {
-    fn see(&mut self, packet: &symphonia::core::formats::Packet) {
+    /// Notes `packet`; returns the time-base units missing just before it (0 for none).
+    fn see(&mut self, packet: &symphonia::core::formats::Packet) -> u64 {
         let (ts, dur) = (packet.ts(), packet.dur());
+        let mut gap = 0;
         if let Some(next) = self.next_ts {
             // A jump of more than 20 ms past the end of the previous packet.
             let slack = self.units_per_sec / 50;
             if ts > next.saturating_add(slack) {
-                self.missing_units = self.missing_units.saturating_add(ts - next);
+                gap = ts - next;
+                self.missing_units = self.missing_units.saturating_add(gap);
             }
         }
         self.next_ts = Some(ts.saturating_add(dur));
+        gap
     }
 
     fn missing_ms(&self) -> u64 {
@@ -477,6 +490,30 @@ impl<'a> Mono16k<'a> {
                 self.keep(out);
             }
         }
+        if self.seen > self.max_samples {
+            return Err(TranscribeError::TooLong(MAX_DURATION_SECS / 60));
+        }
+        Ok(())
+    }
+
+    /// Fills a jump in the packet times before `packet` with silence, so every later sample
+    /// keeps its true time in the file (transcript times, playback and the exhibit agree).
+    fn fill_gap(&mut self, packet: &symphonia::core::formats::Packet) -> Result<()> {
+        let gap = self.gaps.see(packet);
+        self.silence(gap)
+    }
+
+    /// Appends `units` (in the track's time base) of silence: a damaged packet's length or a
+    /// gap. Longer than [`MAX_FILL_SECS`] is taken for a broken time stamp and not filled.
+    fn silence(&mut self, units: u64) -> Result<()> {
+        let per_sec = self.gaps.units_per_sec;
+        if units == 0 || per_sec == 0 || units / per_sec > MAX_FILL_SECS {
+            return Ok(());
+        }
+        let n =
+            usize::try_from(units.saturating_mul(u64::from(SAMPLE_RATE)) / per_sec).unwrap_or(0);
+        self.flush_resampler();
+        self.keep(vec![0.0; n]);
         if self.seen > self.max_samples {
             return Err(TranscribeError::TooLong(MAX_DURATION_SECS / 60));
         }
@@ -649,4 +686,30 @@ pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    /// A damaged packet or a gap is filled with silence, so later samples keep their time.
+    #[test]
+    fn missing_audio_is_filled_with_silence() {
+        let cancel = AtomicBool::new(false);
+        let mut out = Mono16k::new(&cancel, None);
+        out.gaps.units_per_sec = 16_000;
+        out.push(&vec![0.5; 16_000], 1, SAMPLE_RATE).expect("push");
+        // Half a second lost, then one more second.
+        out.silence(8_000).expect("fill");
+        out.push(&vec![0.5; 16_000], 1, SAMPLE_RATE).expect("push");
+        let audio = out.finish().expect("finish");
+        assert_eq!(audio.samples.len(), 40_000);
+        assert!(audio.samples[16_000..24_000].iter().all(|s| *s == 0.0));
+        assert_eq!(audio.samples[24_000], 0.5);
+        // A broken time stamp (an hour) is not filled.
+        let mut out = Mono16k::new(&cancel, None);
+        out.gaps.units_per_sec = 16_000;
+        out.silence(16_000 * 3_600).expect("skip");
+        assert_eq!(out.seen, 0);
+    }
 }

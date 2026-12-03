@@ -104,11 +104,23 @@ pub struct AskRequest {
 pub struct AnswerSource {
     pub label: String,
     pub item_id: String,
-    /// "message" or "document".
+    /// "message", "document" or "recording".
     pub kind: String,
     pub when_utc: Option<DateTime<Utc>>,
     pub who: String,
     pub excerpt: String,
+    /// Recording sources only (RECORDINGS.md 5.1): the recording, where the turn starts, and
+    /// whether she confirmed who is speaking. "Play from" opens the recording at that second.
+    #[serde(default)]
+    pub recording_id: Option<String>,
+    #[serde(default)]
+    pub offset_ms: Option<u64>,
+    #[serde(default)]
+    pub speaker_confirmed: Option<bool>,
+    /// Recording sources only: the recorded time came from the file's date (or similar) and
+    /// she has not checked it, so the answer says "time not checked" beside it.
+    #[serde(default)]
+    pub time_unchecked: Option<bool>,
 }
 
 /// The checked answer.
@@ -809,21 +821,51 @@ impl Core {
         }
         let checked = verify(&raw, &evidence);
         raw.zeroize();
+        // Recordings whose recorded time she has not checked.
+        let unchecked: std::collections::HashSet<String> = if evidence
+            .items
+            .iter()
+            .any(|i| i.kind == EvidenceKind::Recording)
+        {
+            self.with_vault(|open| {
+                Ok(open
+                    .vault
+                    .recordings()?
+                    .into_iter()
+                    .filter(vault_core::Recording::time_unchecked)
+                    .map(|r| r.id)
+                    .collect())
+            })
+            .unwrap_or_default()
+        } else {
+            std::collections::HashSet::new()
+        };
         let sources = checked
             .used_labels
             .iter()
             .filter_map(|label| evidence.get(label))
             .filter(|item| item.kind != EvidenceKind::Fact)
-            .map(|item| AnswerSource {
-                label: item.label.clone(),
-                item_id: item.item_id.clone(),
-                kind: item.kind.label().to_string(),
-                when_utc: item.when_utc,
-                who: match &item.to {
-                    Some(to) => format!("{} -> {to}", item.who),
-                    None => item.who.clone(),
-                },
-                excerpt: excerpt(&item.text),
+            .map(|item| {
+                let recording = item.kind == EvidenceKind::Recording;
+                AnswerSource {
+                    label: item.label.clone(),
+                    item_id: item.item_id.clone(),
+                    kind: if recording {
+                        "recording".to_string()
+                    } else {
+                        item.kind.label().to_string()
+                    },
+                    when_utc: item.when_utc,
+                    who: match &item.to {
+                        Some(to) => format!("{} -> {to}", item.who),
+                        None => item.who.clone(),
+                    },
+                    excerpt: excerpt(item.turn_text().unwrap_or(&item.text)),
+                    recording_id: item.recording_id.clone(),
+                    offset_ms: item.offset_ms,
+                    speaker_confirmed: item.speaker_confirmed,
+                    time_unchecked: item.recording_id.as_ref().map(|id| unchecked.contains(id)),
+                }
             })
             .collect();
         Ok(AssistantAnswer {

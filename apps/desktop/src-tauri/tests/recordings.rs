@@ -200,7 +200,12 @@ fn memo_db(path: &Path, rows: &[(&str, f64, &str)]) -> Vec<u8> {
 }
 
 fn write_backup(root: &Path) -> PathBuf {
-    let scratch = root.join("fixture-src");
+    write_backup_in(root, "Backup", None)
+}
+
+/// A fictional backup under `root/<parent>`; `memo_db_bytes` replaces the Voice Memos list.
+fn write_backup_in(root: &Path, parent: &str, memo_db_bytes: Option<&[u8]>) -> PathBuf {
+    let scratch = root.join(format!("fixture-src-{parent}"));
     fs::create_dir_all(&scratch).expect("mkdir");
     ingest_imessage::testkit::write_sms_db(
         &scratch.join("sms.db"),
@@ -225,10 +230,11 @@ fn write_backup(root: &Path) -> PathBuf {
             ),
         ],
     );
+    let db = memo_db_bytes.map_or(db, <[u8]>::to_vec);
     let memo = wav(330.0);
     let device = ios_backup::testkit::sample_device();
     let dir = root
-        .join("Backup")
+        .join(parent)
         .join(device.udid.clone().unwrap_or_default());
     ios_backup::testkit::write_backup(
         &dir,
@@ -317,6 +323,23 @@ fn recordings_from_files_and_a_backup_to_an_exhibit() -> TestResult {
     assert_eq!(found.listed_not_in_backup, 1);
     assert_eq!(found.found[0].title, "Pickup talk");
     assert!(!found.found[0].already_in_case);
+    assert!(!found.read_error);
+    // A Voice Memos list that cannot be read is said plainly, never "no Voice Memos".
+    let broken = write_backup_in(root, "BrokenBackup", Some(b"not a database at all"));
+    let broken = core.source_open(
+        &SourceSpec::Backup {
+            path: broken.display().to_string(),
+        },
+        None,
+    )?;
+    let unread = core.source_recordings(&broken.session)?;
+    assert!(unread.read_error);
+    assert!(unread.found.is_empty());
+    assert_eq!(
+        unread.empty_note.as_deref(),
+        Some(desktop::recordings::VOICE_MEMOS_UNREADABLE)
+    );
+    core.source_close(&broken.session);
     let none = core
         .import_start(&session.session, ImportSelection::default())
         .expect_err("nothing chosen");
@@ -496,10 +519,18 @@ fn recordings_from_files_and_a_backup_to_an_exhibit() -> TestResult {
         print_tag_names: false,
         recording_ids: core.recordings_list()?.into_iter().map(|r| r.id).collect(),
         include_recording_audio: true,
+        print_recording_titles: false,
     };
     let preview = core.export_preview(&spec)?;
     assert_eq!(preview.recordings, 3);
     assert!(preview.recording_audio_bytes >= 3 * kitchen.len() as u64 - 100);
+    // Recording times count for the exhibit's dates; an unchecked time is warned about.
+    assert!(preview.first_utc.is_some() && preview.last_utc.is_some());
+    assert!(
+        preview.warnings.iter().any(|w| w.contains("not checked")),
+        "{:?}",
+        preview.warnings
+    );
     let job = core.export_run(spec)?;
     let (done, _) = wait(&rx, "export-done", &job.job);
     assert!(done["error"].is_null(), "{done}");
@@ -510,6 +541,8 @@ fn recordings_from_files_and_a_backup_to_an_exhibit() -> TestResult {
         .filter(|l| l.contains("recordings/R-"))
         .collect();
     assert_eq!(audio_lines.len(), 3, "{sums}");
+    // Titles and file names are not printed unless she asks (only the custody record has them).
+    assert!(audio_lines.iter().all(|l| !l.contains("Kitchen")), "{sums}");
     let kitchen_sha = vault_core::hash::sha256_bytes(&kitchen).0;
     assert!(audio_lines.iter().any(|l| l.starts_with(&kitchen_sha)));
     let custody: Value = serde_json::from_slice(&fs::read(dir.join("chain-of-custody.json"))?)?;

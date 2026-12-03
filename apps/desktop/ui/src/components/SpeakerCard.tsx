@@ -11,6 +11,8 @@ import type { ApiError, SpeakerCard, SpeakerChoiceInput, SpeakerChoiceView, Voic
 import type { RecordingPlayerCore } from "../lib/player.ts";
 import {
   LABELS_DONE_LINE,
+  NOT_HER_VOICE_LINE,
+  notHerVoice,
   choiceInput,
   choiceLabel,
   formatLength,
@@ -257,6 +259,7 @@ export function SpeakerCardView(props: SpeakerCardProps) {
           <p>
             <CheckIcon size={12} /> {LABELS_DONE_LINE}
           </p>
+          {notHerVoice(card.voices) && <p className="consent-note">{NOT_HER_VOICE_LINE}</p>}
           {props.after}
         </div>
       )}

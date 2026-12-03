@@ -835,14 +835,20 @@ export function createMockOvernight(ctx: {
 
     const pending = cands.filter((c) => c.state === "Pending").length;
     const minutes = Math.round(heard.reduce((a, x) => a + x.duration_ms, 0) / 60_000);
+    const recReview = ctx.recordings?.review() ?? null;
+    const recListened = recReview?.listened ?? 0;
+    const recAwaiting = recReview?.awaiting_names.length ?? 0;
     const headlineParts = [
       `read ${plural(months.reduce((a, m) => a + m.messages, 0), "message")} from ${plural(months.length, "month")}`,
       heard.length > 0 ? `listened to ${plural(heard.length, "voice note")}` : null,
+      recListened > 0 ? `listened to ${plural(recListened, "recording")}` : null,
       answers.length > 0 ? `answered ${plural(answers.length, "question")}` : null,
     ].filter((x): x is string => x !== null);
     const headline = `${partial ? "So far the app has" : "Overnight the app"} ${headlineParts.slice(0, -1).join(", ")}${headlineParts.length > 1 ? " and " : ""}${headlineParts[headlineParts.length - 1]}.`;
     const lookFirst: MorningReview["summary"]["look_first"] = [];
-    if (safety) lookFirst.push({ label: "Some messages mention danger. Help is listed at the top.", section: "Patterns" });
+    if (safety) lookFirst.push({ label: "Some of your records mention harm or danger. Help is listed at the top.", section: "Patterns" });
+    if (recAwaiting > 0)
+      lookFirst.push({ label: `Who is speaking? ${recAwaiting === 1 ? "1 recording needs you" : `${recAwaiting} recordings need you`}`, section: "Recordings" });
     if (pending > 0) lookFirst.push({ label: `${plural(pending, "message is", "messages are")} worth a look in Patterns`, section: "Patterns" });
     if (checks.length > 0) lookFirst.push({ label: `${plural(checks.length, "thing")} to check`, section: "Checks" });
     if (answers.length > 0 && lookFirst.length < 3) lookFirst.push({ label: `Answers to ${plural(answers.length, "question")}`, section: "Answers" });
@@ -863,6 +869,7 @@ export function createMockOvernight(ctx: {
           months.length > 0 ? `${plural(months.length, "month")} read, with short notes` : null,
           pending > 0 ? `${plural(pending, "message")} worth a look for patterns, from both of you` : "No messages picked out for patterns",
           heard.length > 0 ? `${plural(heard.length, "voice note")} turned into text (${minutes} minutes)` : null,
+          recListened > 0 ? `${plural(recListened, "recording")} turned into text, with the voices told apart.` : null,
         ]
           .filter((x): x is string => x !== null)
           .slice(0, 4),
@@ -878,7 +885,7 @@ export function createMockOvernight(ctx: {
         not_relevant: cands.filter((c) => c.state === "NotRelevant").length,
       },
       voice_notes: { transcribed: heard.length, minutes, items, notice: TRANSCRIPT_NOTICE },
-      recordings: ctx.recordings?.review() ?? null,
+      recordings: recReview,
       checks,
       ai_notice: AI_NOTICE,
       left_out_note: "Lines the app could not check were left out: 7.",

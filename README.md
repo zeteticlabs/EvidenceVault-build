@@ -52,8 +52,15 @@ case is sent.
   (Parakeet and sherpa-onnx's own offline diarization with pyannote segmentation 3.0 and
   3D-Speaker CAM++); she names each voice herself, and `verify()` replays those choices from the
   audit log. Danger cues in recordings show the safety block like messages do. A short consent
-  note (not legal advice) shows on import and in the exhibit options. Models run only on the
-  Windows CI runners, never on the developer's Mac.
+  note (not legal advice) shows on import and in the exhibit options, and a stronger one when
+  she says she is not one of the voices. Exhibits print "Recorded conversation" and `R-n` file
+  names unless she ticks "Print the recordings' titles and file names"; the custody record
+  keeps the originals. Speaker claims in the assistant's answers and the overnight notes are
+  checked per clause against the recording turn each quote is bound to; a voice she has not
+  named can only be called by its label. Overnight, recordings add about 23 to 32 minutes per
+  hour of audio on a CPU-only laptop. CI also records (does not assert) quick turn changes,
+  same-gender voices and an hour-long file's time and peak memory in `bench.json`. Models run
+  only on the Windows CI runners, never on the developer's Mac.
 - **Ask your records (optional, off by default, desktop app on Apple Silicon Macs and
   Windows PCs with 16 GB or more; slower on Windows, which runs it on the processor).** A small model running on your own computer answers questions about your messages
   and documents, with a label on each fact that opens the item it came from. Before an answer

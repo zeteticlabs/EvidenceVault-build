@@ -32,6 +32,8 @@ Every NOTE ends with the label of each item it is based on. Stop after the third
 Rules: describe, do not judge. Never call anyone abusive, a liar, a narcissist or unfit, and
 never say what anything means legally. Quote word for word or not at all. If nothing fits a
 category, write no FLAG. If there is nothing to note, write: NOTE: Nothing to note.
+A recorded conversation's speaker is the one shown on its line. A line whose speaker says
+"(not confirmed)" may be called only by that label, never by a name, "you", he, she or a role.
 
 ITEMS
 Each item is: [S#] HH:MM sender: text, under the date it was sent.
@@ -41,7 +43,7 @@ Each item is: [S#] HH:MM sender: text, under the date it was sent.
 pub const MONTH_USER: &str = "Write the FLAG lines for these items, then at most 3 NOTE lines.";
 
 /// Tokens of [`MONTH_PROMPT`]'s instructions (read once per stage when cached).
-pub const MONTH_PROMPT_TOKENS: u64 = 650;
+pub const MONTH_PROMPT_TOKENS: u64 = 690;
 
 /// `max_tokens` of a month call.
 pub const MONTH_MAX_TOKENS: u32 = 260;

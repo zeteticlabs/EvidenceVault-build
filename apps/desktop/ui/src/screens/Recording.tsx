@@ -10,6 +10,7 @@ import { useApp } from "../context.ts";
 import type { ApiError, RecordingDetail, SpeakerCard, TurnView } from "../ipc-types.ts";
 import { formatBytes } from "../lib/format.ts";
 import {
+  NOT_HER_VOICE_LINE,
   TOO_LONG,
   choiceLabel,
   formatLength,
@@ -18,7 +19,7 @@ import {
   originWords,
 } from "../lib/recordings.ts";
 import { useJob } from "../state/jobs.ts";
-import { backWords, parseRecordingFocus, recordingReturn } from "../state/recordingNav.ts";
+import { backWords, parseRecordingFocus, recordingReturn, takeAutoplay } from "../state/recordingNav.ts";
 import { CheckIcon } from "../components/icons.tsx";
 import { Details } from "../components/Fold.tsx";
 import { ListenJob } from "../components/RecordingJobs.tsx";
@@ -56,6 +57,8 @@ export function RecordingScreen() {
   const tz = settings.default_timezone;
   const focus = useMemo(() => parseRecordingFocus(model.focusItem), [model.focusItem]);
   const back = useMemo(() => recordingReturn(), []);
+  // Opened from a "Play from" button: the player starts at that second.
+  const autoplay = useMemo(() => takeAutoplay(), []);
   const [detail, setDetail] = useState<RecordingDetail | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [changingVoices, setChangingVoices] = useState(false);
@@ -93,15 +96,16 @@ export function RecordingScreen() {
   const focusTurn = detail && focus?.ms != null ? turnAt(detail.turns, focus.ms, focus.endMs) : searchTurn;
   const moved = detail !== null && focus?.ms != null && detail.turns.length > 0 && focusTurn === null;
 
-  // Put the player at the second she came for (it does not start on its own).
+  // Put the player at the second she came for; it starts on its own only when she pressed a
+  // "Play from" button. The player stays pinned at the top while the turn scrolls into view.
   useEffect(() => {
     if (!player || !detail || placed.current) return;
     const at = focusTurn?.start_ms ?? focus?.ms ?? null;
     if (at === null) return;
     placed.current = true;
-    void player.seek(at, false);
+    void player.seek(at, autoplay);
     if (focusTurn) turnRefs.current.get(focusTurn.start_ms)?.scrollIntoView({ block: "center" });
-  }, [player, detail, focus, focusTurn]);
+  }, [player, detail, focus, focusTurn, autoplay]);
 
   if (!focus) {
     return (
@@ -134,7 +138,9 @@ export function RecordingScreen() {
       {rec && detail && (
         <>
           <RecordingTime rec={rec} tz={tz} onChanged={(r) => setDetail({ ...detail, summary: r })} />
-          <RecordingPlayerBar core={player} durationMs={rec.duration_ms} title={rec.title} />
+          <div className="player-pin">
+            <RecordingPlayerBar core={player} durationMs={rec.duration_ms} title={rec.title} />
+          </div>
           {moved && <p className="msg msg-info">The transcript changed since this was found. Playing from the same second.</p>}
 
           {showCard && card && (
@@ -142,7 +148,11 @@ export function RecordingScreen() {
               card={card}
               tz={tz}
               player={player}
-              onCard={(c: SpeakerCard) => setDetail({ ...detail, speakers: c, summary: c.recording })}
+              onCard={(c: SpeakerCard) => {
+                // Her choice shows at once on every turn: the turns come back with the names.
+                setDetail({ ...detail, speakers: c, summary: c.recording });
+                void load();
+              }}
               after={
                 <button type="button" className="btn btn-sm" onClick={() => {
                   setChangingVoices(false);
@@ -161,6 +171,8 @@ export function RecordingScreen() {
               </button>
             </p>
           )}
+
+          {rec.not_her_voice && !showCard && <p className="consent-note">{NOT_HER_VOICE_LINE}</p>}
 
           {rec.state === "Failed" && (
             <div className="msg msg-warn" role="note">

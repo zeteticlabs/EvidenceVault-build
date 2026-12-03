@@ -750,6 +750,12 @@ pub struct ExportSpec {
     /// Copy each chosen recording's audio file into the exhibit folder (missing: on).
     #[serde(default = "crate::util::default_true")]
     pub include_recording_audio: bool,
+    /// Print each recording's own title and file name (off unless she turns it on). A Voice
+    /// Memos title can be the place it was recorded and a file name her own words; off, the
+    /// exhibit says "Recorded conversation" and names the audio `R-1.m4a`. The custody record
+    /// keeps the title and file name either way.
+    #[serde(default)]
+    pub print_recording_titles: bool,
 }
 
 /// Counts shown before an export runs.

@@ -8,12 +8,16 @@
 import { useState } from "react";
 import type { RecordingSummary } from "../ipc-types.ts";
 import { formatDate } from "../lib/format.ts";
-import { CONSENT_NOTE, audioSizeWords, formatLength } from "../lib/recordings.ts";
+import { CONSENT_NOTE, NOT_HER_VOICE_LINE, audioSizeWords, formatLength } from "../lib/recordings.ts";
 import { RecordingTime } from "./RecordingTime.tsx";
 
 /** The line about machine-made transcripts, under the list. */
 export const EXHIBIT_MACHINE_LINE =
   "Each recording's transcript and speaker labels are made by the computer. The exhibit says so beside each one: check them against the audio.";
+
+/** Under "Print the recordings' titles and file names" (off unless she turns it on). */
+export const RECORDING_TITLES_HINT =
+  "Off, each one is called \"Recorded conversation\" and its file R-1, R-2. Voice Memos may name a recording after the place it was made, and a file name may be your own words. Ask your lawyer before you turn this on.";
 
 /** True while a recording's time still needs her check (section 1.5). */
 export function timeNotChecked(r: RecordingSummary): boolean {
@@ -26,6 +30,9 @@ export function ExhibitRecordings(props: {
   onToggle: (id: string) => void;
   includeAudio: boolean;
   onAudio: (on: boolean) => void;
+  /** Print each recording's own title and file name (off unless she turns it on). */
+  printTitles: boolean;
+  onPrintTitles: (on: boolean) => void;
   tz: string;
   onChanged: (r: RecordingSummary) => void;
 }) {
@@ -52,6 +59,7 @@ export function ExhibitRecordings(props: {
                   </span>
                 </span>
               </label>
+              {r.not_her_voice && <p className="ex-rec-time consent-note">{NOT_HER_VOICE_LINE}</p>}
               {timeNotChecked(r) && editing !== r.id && (
                 <p className="ex-rec-time text-caution">
                   Time not checked.{" "}
@@ -86,6 +94,13 @@ export function ExhibitRecordings(props: {
                 ? "Copies of the chosen recordings, exactly as they came in."
                 : `Copies of the chosen recordings, exactly as they came in (${audioSizeWords(bytes)}).`}
             </span>
+          </span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={props.printTitles} onChange={(e) => props.onPrintTitles(e.target.checked)} />
+          <span>
+            Print the recordings' titles and file names
+            <span className="hint" style={{ display: "block" }}>{RECORDING_TITLES_HINT}</span>
           </span>
         </label>
         <p className="meta">{EXHIBIT_MACHINE_LINE}</p>

@@ -24,6 +24,9 @@ pub const STALE_SPEAKERS_LINE: &str = "Speaker labels are not shown because the 
 /// Added to a time she has neither set nor confirmed when it needs a check.
 pub const NOT_CHECKED_LINE: &str =
     "Not checked: this may be when the file was copied, not when it was recorded.";
+/// The heading of a recording whose title is not printed (the default): a Voice Memos title
+/// can be the place it was recorded, and a file name her own words.
+pub const NEUTRAL_RECORDING_TITLE: &str = "Recorded conversation";
 /// Characters of the transcript in a chronology row.
 const CHRONOLOGY_EXCERPT_CHARS: usize = 300;
 
@@ -43,6 +46,22 @@ pub struct RecordingExhibit {
     pub audio_file_in_exhibit: Option<String>,
     /// The models of the current separation, when there is one.
     pub separation_ids: Option<SeparationIds>,
+    /// Print the recording's own title and file name (off unless she turns it on). Off, the
+    /// PDF and the chronology say "Recorded conversation" and the audio file is `R-n.<ext>`;
+    /// the custody record keeps the title and file name either way.
+    pub print_title: bool,
+}
+
+impl RecordingExhibit {
+    /// The title as printed: hers when she chose to print titles, else
+    /// [`NEUTRAL_RECORDING_TITLE`].
+    pub fn printed_title(&self) -> &str {
+        if self.print_title {
+            &self.recording.title
+        } else {
+            NEUTRAL_RECORDING_TITLE
+        }
+    }
 }
 
 fn when(t: DateTime<Utc>, tz: Tz) -> String {
@@ -239,7 +258,7 @@ pub fn recording_view(r: &RecordingExhibit, n: usize, tz: Tz) -> RecordingView {
     };
     RecordingView {
         reference: format!("R-{n}"),
-        title: rec.title.clone(),
+        title: r.printed_title().to_string(),
         time: recording_time_words(rec, tz),
         details,
         sha256: rec.sha256.to_string(),
@@ -313,14 +332,19 @@ pub fn recording_custody_json(r: &RecordingExhibit) -> Value {
 }
 
 /// The chronology row's words for a recording: `(what, time words)`.
-/// `what` = "Recorded conversation, 42 min: <title>. [Machine-made ...] <first 300 chars>".
+/// `what` = "Recorded conversation, 42 min: <title>. [Machine-made ...] <first 300 chars>"
+/// (without ": <title>" unless she chose to print titles).
 pub fn recording_chronology_text(r: &RecordingExhibit, tz: Tz) -> (String, String) {
     let rec = &r.recording;
     let minutes = rec
         .duration_ms
         .map(|ms| format!(", {} min", ms.div_ceil(60_000)))
         .unwrap_or_default();
-    let mut what = format!("Recorded conversation{minutes}: {}.", rec.title);
+    let mut what = if r.print_title {
+        format!("Recorded conversation{minutes}: {}.", rec.title)
+    } else {
+        format!("Recorded conversation{minutes}.")
+    };
     if let Some(rt) = &r.turns {
         let text: String = rt
             .turns
@@ -340,9 +364,39 @@ pub fn recording_chronology_text(r: &RecordingExhibit, tz: Tz) -> (String, Strin
     (what, recording_time_words(rec, tz))
 }
 
-/// Where recording `n`'s audio goes in the exhibit folder: `recordings/R-1 <file name>`,
-/// with ` (2)`, ` (3)` ... before the extension on a clash.
-pub fn recording_audio_name(n: usize, file_name: &str, taken: &mut HashSet<String>) -> String {
+/// Where recording `n`'s audio goes in the exhibit folder: `recordings/R-1 <file name>` when
+/// `keep_name` (she chose to print titles), else `recordings/R-1.<ext>`; ` (2)`, ` (3)` ...
+/// before the extension on a clash.
+pub fn recording_audio_name(
+    n: usize,
+    file_name: &str,
+    keep_name: bool,
+    taken: &mut HashSet<String>,
+) -> String {
+    if !keep_name {
+        let ext: String = file_name
+            .rsplit_once('.')
+            .filter(|(s, _)| !s.is_empty())
+            .map(|(_, e)| e.chars().filter(char::is_ascii_alphanumeric).collect())
+            .unwrap_or_default();
+        let ext = if ext.is_empty() {
+            String::new()
+        } else {
+            format!(".{ext}")
+        };
+        let mut k = 1;
+        loop {
+            let name = if k == 1 {
+                format!("recordings/R-{n}{ext}")
+            } else {
+                format!("recordings/R-{n} ({k}){ext}")
+            };
+            if taken.insert(name.to_lowercase()) {
+                return name;
+            }
+            k += 1;
+        }
+    }
     let safe: String = file_name
         .chars()
         .map(|c| {
@@ -371,13 +425,19 @@ pub fn recording_audio_name(n: usize, file_name: &str, taken: &mut HashSet<Strin
     }
 }
 
-/// "Voice Memos in the iPhone backup of <device>" / "File added: <name>".
-pub fn recording_source_words(rec: &Recording, device_name: Option<&str>) -> String {
+/// "Voice Memos in the iPhone backup of <device>" / "File added: <name>" ("A file added to the
+/// case" when `print_name` is off: the name stays in the custody record).
+pub fn recording_source_words(
+    rec: &Recording,
+    device_name: Option<&str>,
+    print_name: bool,
+) -> String {
     match rec.origin {
         RecordingOrigin::VoiceMemos => match device_name {
             Some(d) if !d.trim().is_empty() => format!("Voice Memos in the iPhone backup of {d}"),
             _ => "Voice Memos in an iPhone backup".into(),
         },
-        RecordingOrigin::File => format!("File added: {}", rec.file_name),
+        RecordingOrigin::File if print_name => format!("File added: {}", rec.file_name),
+        RecordingOrigin::File => "A file added to the case".into(),
     }
 }

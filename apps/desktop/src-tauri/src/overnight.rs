@@ -1026,14 +1026,14 @@ impl Core {
                 present: p.present,
             });
         }
-        if planned.counts.voice_notes_to_transcribe > 0 {
-            downloads.push(ModelFileNeed {
-                kind: ModelKind::Speech,
-                id: planned.speech.id.clone(),
-                name: planned.speech.name.clone(),
-                bytes: planned.speech.bytes,
-                present: planned.speech.present,
-            });
+        // Voice notes need the speech files; recordings also need the speaker files. The
+        // night's download fetches whatever is missing, so the plan shows the same.
+        let recordings_waiting = !read.recordings_needing_any.is_empty();
+        if planned.counts.voice_notes_to_transcribe > 0 || recordings_waiting {
+            downloads.push(speech_need(
+                &planned.speech,
+                recordings_waiting && !self.speakers_present(),
+            ));
         }
         let download_bytes: u64 = downloads
             .iter()
@@ -1512,9 +1512,45 @@ fn batch_key(m: &MonthPlan, b: &Batch) -> String {
     format!("{}:{fp}", b.unit_key())
 }
 
+/// The speech download a run needs: the speech files when missing, plus the speaker files
+/// (which tell voices apart in recordings) when `speakers_missing`.
+fn speech_need(speech: &SpeechPick, speakers_missing: bool) -> ModelFileNeed {
+    let speaker_bytes = transcribe::SPEAKER_MODELS.total_size();
+    let mut bytes = if speech.present { 0 } else { speech.bytes };
+    if speakers_missing {
+        bytes += speaker_bytes;
+    }
+    ModelFileNeed {
+        kind: ModelKind::Speech,
+        id: speech.id.clone(),
+        name: if speakers_missing {
+            format!("{} and the files that tell voices apart", speech.name)
+        } else {
+            speech.name.clone()
+        },
+        bytes: if bytes == 0 { speech.bytes } else { bytes },
+        present: speech.present && !speakers_missing,
+    }
+}
+
+/// "voice notes", "recordings" or "voice notes and recordings": what the speech files were
+/// wanted for.
+fn listened_what(voice_notes: bool, recordings: bool) -> &'static str {
+    match (voice_notes, recordings) {
+        (true, true) => "voice notes and recordings",
+        (false, true) => "recordings",
+        _ => "voice notes",
+    }
+}
+
 /// True when a danger cue is in any of the case's own words (messages and transcripts):
 /// the safety block then shows, whatever the AI managed to read.
 fn case_has_danger_cue(read: &CaseRead) -> bool {
+    messages_have_danger_cue(read) || recordings_have_danger_cue(read)
+}
+
+/// A danger cue in a message or a voice note's transcript.
+fn messages_have_danger_cue(read: &CaseRead) -> bool {
     read.messages.iter().any(|m| {
         m.text
             .as_deref()
@@ -1522,8 +1558,12 @@ fn case_has_danger_cue(read: &CaseRead) -> bool {
             || m.transcripts
                 .iter()
                 .any(|(_, t)| case_assistant::safety::danger_cue(t))
-    }) || read
-        .recording_transcripts
+    })
+}
+
+/// A danger cue in a recorded conversation's transcript.
+fn recordings_have_danger_cue(read: &CaseRead) -> bool {
+    read.recording_transcripts
         .iter()
         .any(|t| case_assistant::safety::danger_cue(t))
 }
@@ -1779,6 +1819,8 @@ fn build_review(vault: &Vault, read: &CaseRead, run: &ReviewRun) -> ApiResult<Mo
         left_out,
         stopped_early,
         case_safety: case_has_danger_cue(read),
+        safety_only_in_recordings: !messages_have_danger_cue(read)
+            && recordings_have_danger_cue(read),
     }))
 }
 
@@ -2780,16 +2822,16 @@ impl Runner<'_> {
                 "the speech files",
                 speech.bytes,
             )? {
+                let what = listened_what(!read.audio_needing.is_empty(), recordings_waiting);
                 self.speech_skip = Some(format!(
-                    "The speech files could not be downloaded ({}), so the voice notes were not \
+                    "The speech files could not be downloaded ({}), so the {what} were not \
                      listened to. Run the review again to do them.",
                     lower_first(&e.message)
                 ));
-                self.morning_note(
-                    "The speech files could not be downloaded, so the voice notes were not \
+                self.morning_note(format!(
+                    "The speech files could not be downloaded, so the {what} were not \
                      listened to. Run the review again tonight to do them."
-                        .into(),
-                );
+                ));
             }
         }
         if !speed_known_in(self.core)

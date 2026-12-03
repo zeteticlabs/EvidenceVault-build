@@ -1167,6 +1167,11 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
       if (c.picked === 0 && spec.document_ids.length === 0 && recs.length === 0) warnings.push("Nothing matches these choices yet.");
       const unnamed = recs.filter((r) => r.state === "NeedsNames").length;
       if (unnamed > 0) warnings.push(`${unnamed === 1 ? "1 recording has" : `${unnamed} recordings have`} voices that are not named yet. ${unnamed === 1 ? "Its" : "Their"} transcript shows them as Voice 1, Voice 2.`);
+      const unchecked = recs.filter((r) => r.needs_time_check).length;
+      if (unchecked > 0)
+        warnings.push(
+          `${unchecked === 1 ? "1 recording has" : `${unchecked} recordings have`} a recorded time you have not checked. The exhibit prints "Not checked" next to ${unchecked === 1 ? "it" : "each one"}. You can check it on the recording's page.`,
+        );
       return {
         recordings: recs.length,
         recording_audio_bytes: spec.include_recording_audio === false ? 0 : recs.reduce((a, r) => a + r.size_bytes, 0),
@@ -1175,8 +1180,8 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
         gaps: c.gaps,
         documents: spec.document_ids.length,
         attachments: c.atts,
-        first_utc: c.chosen[0]?.sent_utc ?? null,
-        last_utc: c.chosen[c.chosen.length - 1]?.sent_utc ?? null,
+        first_utc: [c.chosen[0]?.sent_utc, ...recs.map((r) => r.recorded_utc)].filter((x): x is string => !!x).sort()[0] ?? null,
+        last_utc: [c.chosen[c.chosen.length - 1]?.sent_utc, ...recs.map((r) => r.recorded_utc)].filter((x): x is string => !!x).sort().pop() ?? null,
         bates_prefix: `EX-${spec.exhibit_label}-`,
         warnings,
       };
@@ -1225,7 +1230,14 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
         const audio =
           spec.include_recording_audio === false
             ? []
-            : recs.map((r, i) => ({ path: `${dir}/recordings/R-${i + 1} ${r.file_name}`, kind: "RecordingAudio" as const, sha256: r.sha256, size_bytes: r.size_bytes }));
+            : recs.map((r, i) => ({
+                path: spec.print_recording_titles
+                  ? `${dir}/recordings/R-${i + 1} ${r.file_name}`
+                  : `${dir}/recordings/R-${i + 1}${/\.[A-Za-z0-9]+$/.exec(r.file_name)?.[0] ?? ""}`,
+                kind: "RecordingAudio" as const,
+                sha256: r.sha256,
+                size_bytes: r.size_bytes,
+              }));
         docFiles.push(...copies, ...chronology, ...audio);
         emit("export-done", {
           job,

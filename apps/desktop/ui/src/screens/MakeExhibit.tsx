@@ -115,6 +115,7 @@ export function MakeExhibit() {
   const [recs, setRecs] = useState<RecordingSummary[]>([]);
   const [recPick, setRecPick] = useState<string[] | null>(null);
   const [includeAudio, setIncludeAudio] = useState(true);
+  const [printRecTitles, setPrintRecTitles] = useState(false);
   const job = useJob("export");
   const shownDoneRef = useRef(false);
   const view: Step = job?.running ? "making" : job?.done?.result ? "done" : step;
@@ -191,6 +192,7 @@ export function MakeExhibit() {
     print_tag_names: printTags,
     recording_ids: recIds,
     include_recording_audio: includeAudio,
+    print_recording_titles: printRecTitles,
   });
 
   const liveTags = chosenTags.filter((t) => tags.some((x) => x.tag === t));
@@ -394,6 +396,8 @@ export function MakeExhibit() {
             chosen={recIds}
             onToggle={toggleRec}
             includeAudio={includeAudio}
+            printTitles={printRecTitles}
+            onPrintTitles={setPrintRecTitles}
             onAudio={setIncludeAudio}
             tz={tz}
             onChanged={(r) => setRecs((rs) => rs.map((x) => (x.id === r.id ? r : x)))}

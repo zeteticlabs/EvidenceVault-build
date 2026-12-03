@@ -92,6 +92,11 @@ pub struct RecordingSummary {
     pub file_name: String,
     pub recently_deleted: bool,
     pub state: RecordingState,
+    /// Every voice is named and none is her: she is not one of the voices. The window says,
+    /// without blocking: "You are not one of the voices in this recording. Ask a lawyer before
+    /// you use or share it."
+    #[serde(default)]
+    pub not_her_voice: bool,
 }
 
 /// A stretch of a recording to play.
@@ -219,6 +224,7 @@ pub fn summary_of(r: &Recording, state: RecordingState) -> RecordingSummary {
         file_name: r.file_name.clone(),
         recently_deleted: r.recently_deleted,
         state,
+        not_her_voice: false,
     }
 }
 
@@ -410,7 +416,16 @@ fn state_in(vault: &Vault, r: &Recording) -> ApiResult<RecordingState> {
 }
 
 pub(crate) fn summary_in(vault: &Vault, r: &Recording) -> ApiResult<RecordingSummary> {
-    Ok(summary_of(r, state_in(vault, r)?))
+    let state = state_in(vault, r)?;
+    let mut s = summary_of(r, state);
+    if state == RecordingState::Named {
+        let decisions = vault.speaker_decisions(&r.id)?;
+        s.not_her_voice = !decisions.is_empty()
+            && !decisions
+                .iter()
+                .any(|d| matches!(d.choice, SpeakerChoice::Me | SpeakerChoice::NotSure));
+    }
+    Ok(s)
 }
 
 fn card_in(vault: &Vault, r: &Recording) -> ApiResult<SpeakerCard> {
@@ -593,6 +608,10 @@ pub struct SourceRecordings {
     pub listed_not_in_backup: u64,
     /// The empty state's first line when `found` is empty, else `None`.
     pub empty_note: Option<String>,
+    /// True when the Voice Memos list could not be read (`empty_note` is
+    /// [`VOICE_MEMOS_UNREADABLE`]): not the same as none on the phone.
+    #[serde(default)]
+    pub read_error: bool,
 }
 
 /// How the window plays a recording.
@@ -681,6 +700,9 @@ pub const LISTEN_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// "No Voice Memos recordings are in this phone backup." (section 1.3)
 pub const NO_VOICE_MEMOS: &str = "No Voice Memos recordings are in this phone backup.";
+/// The first line when the Voice Memos list in a backup could not be read (the screen adds
+/// that nothing changed and what to do next).
+pub const VOICE_MEMOS_UNREADABLE: &str = "The Voice Memos list in this backup could not be read.";
 
 /// Something that tells the voices of a recording apart: the real [`transcribe::Diarizer`],
 /// or a stand-in in tests.
@@ -787,11 +809,15 @@ fn original_mime(bytes: &[u8], codec: Option<transcribe::AudioCodec>) -> Option<
     let ogg = at(0, b"OggS");
     let flac = at(0, b"fLaC");
     let wav = at(0, b"RIFF") && at(8, b"WAVE");
+    // An MP3 file: an ID3 tag, or an MPEG audio frame sync at the start.
+    let mp3 = at(0, b"ID3") || (bytes.len() > 1 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0);
     match codec? {
         C::Aac if mp4 => Some("audio/mp4"),
         C::Opus | C::Vorbis if ogg => Some("audio/ogg"),
         C::Flac if flac => Some("audio/flac"),
         C::Pcm if wav => Some("audio/wav"),
+        // The window plays MP3 itself: no 5-minute windows decoded from the start each time.
+        C::Mp3 if mp3 && !mp4 && !ogg => Some("audio/mpeg"),
         _ => None,
     }
 }
@@ -833,7 +859,18 @@ impl Core {
     /// `source_recordings(session)`: the Voice Memos found in an open backup.
     pub fn source_recordings(&self, session: &str) -> ApiResult<SourceRecordings> {
         let session = self.session(session)?;
-        let found = lock(&session).voice_memos.clone();
+        let (found, read_error) = {
+            let s = lock(&session);
+            (s.voice_memos.clone(), s.voice_memos_error.clone())
+        };
+        if read_error.is_some() {
+            return Ok(SourceRecordings {
+                found: Vec::new(),
+                listed_not_in_backup: 0,
+                empty_note: Some(VOICE_MEMOS_UNREADABLE.into()),
+                read_error: true,
+            });
+        }
         let in_case: std::collections::BTreeSet<String> = self.with_vault(|open| {
             let mut paths = std::collections::BTreeSet::new();
             for r in open.vault.recordings()? {
@@ -848,6 +885,7 @@ impl Core {
                 found: Vec::new(),
                 listed_not_in_backup: 0,
                 empty_note: Some(NO_VOICE_MEMOS.into()),
+                read_error: false,
             });
         };
         let list: Vec<FoundRecording> = found
@@ -877,6 +915,7 @@ impl Core {
             found: list,
             listed_not_in_backup: found.listed_not_in_backup,
             empty_note,
+            read_error: false,
         })
     }
 
@@ -1735,5 +1774,19 @@ mod tests {
             ),
             "Someone else: Coach"
         );
+    }
+
+    #[test]
+    fn mp3_plays_as_the_original() {
+        use transcribe::AudioCodec as C;
+        assert_eq!(
+            original_mime(b"ID3\x04\0\0", Some(C::Mp3)),
+            Some("audio/mpeg")
+        );
+        assert_eq!(
+            original_mime(&[0xFF, 0xFB, 0x90, 0x00], Some(C::Mp3)),
+            Some("audio/mpeg")
+        );
+        assert_eq!(original_mime(b"not audio", Some(C::Mp3)), None);
     }
 }

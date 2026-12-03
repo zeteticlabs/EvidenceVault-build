@@ -185,8 +185,16 @@ function listened(r: MockRecording, named: Array<[number, SpeakerChoiceView]> = 
   r.turns = turnsFor(r);
   r.voices = voicesFor(r.turns);
   for (const [v, c] of named) r.decisions.set(v, { choice: c, via: false });
-  r.summary = { ...r.summary, state: stateOf(r) };
+  r.summary = withState(r);
   return r;
+}
+
+/** The summary with its state and whether she is one of the voices. */
+function withState(r: MockRecording): RecordingSummary {
+  const state = stateOf(r);
+  const choices = [...r.decisions.values()].map((d) => d.choice);
+  const notHer = state === "Named" && choices.length > 0 && !choices.some((c) => c === "Me" || c === "NotSure");
+  return { ...r.summary, state, not_her_voice: notHer };
 }
 
 function stateOf(r: MockRecording): RecordingState {
@@ -382,7 +390,7 @@ export function createMockRecordings(opts: {
     return d && d.choice !== "NotSure" ? choiceLabel(d.choice) : `Voice ${voice}`;
   };
   const card = (r: MockRecording): SpeakerCard => {
-    r.summary = { ...r.summary, state: stateOf(r) };
+    r.summary = withState(r);
     const voices: VoiceView[] = [...r.voices]
       .sort((a, b) => b.speech_ms - a.speech_ms)
       .map((v) => ({
@@ -513,7 +521,7 @@ export function createMockRecordings(opts: {
       return { job };
     },
     async recordings_list() {
-      return list().map((r) => ({ ...r.summary, state: stateOf(r) }));
+      return list().map((r) => (withState(r)));
     },
     async recording_get({ id }: Commands["recording_get"]["args"]) {
       await sleep(80);
@@ -550,7 +558,7 @@ export function createMockRecordings(opts: {
       const words = opts.busy();
       if (words) throw apiErr("Busy", words);
       if (!opts.speechPresent()) {
-        throw apiErr("ModelMissing", "The speech files are not on this computer yet. Turn on Transcribe voice notes in Settings first.");
+        throw apiErr("ModelMissing", "The speech files are not on this computer yet. Press Listen on the recording to get them first.");
       }
       const todo = ids ? list().filter((r) => ids.includes(r.summary.id)) : list().filter((r) => ["NotListened", "Failed"].includes(stateOf(r)));
       const job = opts.newJob();
@@ -616,7 +624,7 @@ export function createMockRecordings(opts: {
     handlers,
     importMemos,
     /** Recordings of the open case, in the summary shape (timeline, overview). */
-    summaries: (path?: string): RecordingSummary[] => list(path).map((r) => ({ ...r.summary, state: stateOf(r) })),
+    summaries: (path?: string): RecordingSummary[] => list(path).map((r) => (withState(r))),
     /** Does a recording's title or transcript match the search? */
     matches: (id: string, query: string): { title: boolean; transcript: boolean } => {
       const r = list().find((x) => x.summary.id === id);
@@ -646,6 +654,7 @@ export function createMockRecordings(opts: {
           recording_id: r.summary.id,
           offset_ms: t.start_ms,
           speaker_confirmed: confirmed,
+          time_unchecked: r.summary.needs_time_check && !r.summary.time_confirmed && !r.summary.time_set_by_user,
         });
       }
       return out;

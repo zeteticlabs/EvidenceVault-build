@@ -724,6 +724,8 @@ export interface ExportSpec {
   recording_ids?: string[];
   /** Copy each chosen recording's audio file into the exhibit. UI default true. */
   include_recording_audio?: boolean;
+  /** Print each recording's own title and file name (missing: off). */
+  print_recording_titles?: boolean;
 }
 
 /** Rust: `desktop::ExportPreview`. */
@@ -876,6 +878,8 @@ export interface AnswerSource {
   offset_ms?: number | null;
   /** True when she confirmed who is speaking in that turn. */
   speaker_confirmed?: boolean | null;
+  /** Recording sources: the recorded time came from the file's date and she has not checked it. */
+  time_unchecked?: boolean | null;
 }
 
 /** Rust: `desktop::assistant::AssistantAnswer`: the checked answer. */
@@ -1455,6 +1459,8 @@ export interface RecordingSummary {
   file_name: string;
   recently_deleted: boolean;
   state: RecordingState;
+  /** Every voice is named and none is her (RECORDINGS.md 1.4): she is not one of the voices. */
+  not_her_voice?: boolean;
 }
 
 /** Rust: `desktop::recordings::FoundRecording` (a Voice Memo in a backup, before import). */
@@ -1475,6 +1481,8 @@ export interface SourceRecordings {
   listed_not_in_backup: number;
   /** Empty-state words of section 1.3 when `found` is empty, else null. */
   empty_note: string | null;
+  /** True when the Voice Memos list could not be read (not the same as none on the phone). */
+  read_error?: boolean;
 }
 
 /** Rust: `desktop::recordings::RecordingImportSummary`. */
@@ -1718,7 +1726,7 @@ export interface Commands {
   patterns_metrics: { args: { query: PatternMetricsQuery }; result: PatternMetrics };
   // ---- voice-note transcription (builder A)
   transcribe_status: { args: Record<string, never>; result: TranscribeStatus };
-  /** The Settings switch "Transcribe voice notes". */
+  /** The Settings switch "Listen to voice notes and recordings". */
   transcribe_enable: { args: { enabled: boolean }; result: TranscribeStatus };
   /** Events `transcribe-download-progress`, `transcribe-download-done`. */
   transcribe_download: { args: Record<string, never>; result: JobStarted };

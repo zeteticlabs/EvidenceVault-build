@@ -181,6 +181,8 @@ pub struct Session {
     threads: Option<Vec<ThreadSummary>>,
     /// Voice Memos found in a backup (read when it was opened).
     pub(crate) voice_memos: Option<ingest_recordings::VoiceMemosFound>,
+    /// Why the Voice Memos list in a backup could not be read, when it could not.
+    pub(crate) voice_memos_error: Option<String>,
     // Declared last so the folder is deleted after everything that reads from it.
     work: TempDir,
 }
@@ -342,10 +344,16 @@ impl Core {
             }
         };
         // Voice Memos are looked for once, when a backup opens (copies the small databases).
-        let voice_memos = prepared
+        // A list that cannot be read is kept as an error, never shown as "no Voice Memos".
+        let (voice_memos, voice_memos_error) = match prepared
             .origin
             .backup()
-            .and_then(|b| ingest_recordings::find_voice_memos(b, work.path(), tz).ok());
+            .map(|b| ingest_recordings::find_voice_memos(b, work.path(), tz))
+        {
+            Some(Ok(found)) => (Some(found), None),
+            Some(Err(e)) => (None, Some(e.to_string())),
+            None => (None, None),
+        };
         let info = SourceSessionInfo {
             voice_memos: voice_memos
                 .as_ref()
@@ -365,6 +373,7 @@ impl Core {
             prepared,
             threads: None,
             voice_memos,
+            voice_memos_error,
             work,
         };
         self.keep_session(opened_in, &info.session, session)?;
@@ -1439,6 +1448,7 @@ mod tests {
             },
             threads: None,
             voice_memos: None,
+            voice_memos_error: None,
             work,
         };
         let dir = session.work().to_path_buf();

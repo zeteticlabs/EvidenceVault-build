@@ -248,10 +248,19 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
             .and_then(|d| d.device_name.clone());
         let audio_file_in_exhibit = spec.include_recording_audio.then(|| {
             recording_audio_bytes += r.size_bytes;
-            export_engine::recording_audio_name(i + 1, &r.file_name, &mut taken_names)
+            export_engine::recording_audio_name(
+                i + 1,
+                &r.file_name,
+                spec.print_recording_titles,
+                &mut taken_names,
+            )
         });
         recordings.push(export_engine::RecordingExhibit {
-            source_words: export_engine::recording_source_words(&r, device.as_deref()),
+            source_words: export_engine::recording_source_words(
+                &r,
+                device.as_deref(),
+                spec.print_recording_titles,
+            ),
             source_record_id: r.first_record_id.clone(),
             source_paths: vault
                 .recording_sources(&r.id)?
@@ -262,6 +271,7 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
             person_names: person_names.clone(),
             audio_file_in_exhibit,
             separation_ids,
+            print_title: spec.print_recording_titles,
             recording: r,
         });
     }
@@ -325,7 +335,8 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
     let dated = messages
         .iter()
         .map(|m| m.sent_utc)
-        .chain(documents.iter().filter_map(|d| d.document_date_utc));
+        .chain(documents.iter().filter_map(|d| d.document_date_utc))
+        .chain(recordings.iter().filter_map(|r| r.recording.shown_utc()));
     let first_utc: Option<DateTime<Utc>> = dated.clone().min();
     let last_utc: Option<DateTime<Utc>> = dated.max();
 
@@ -335,6 +346,36 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
             "{} Who is speaking? again (they were listened to again), so their speaker labels \
              are left out.",
             plural(stale_recordings, "recording needs", "recordings need")
+        ));
+    }
+    // Recordings with a voice she has not answered "Who is speaking?" for.
+    let unnamed = recordings
+        .iter()
+        .filter(|r| {
+            r.turns.as_ref().is_some_and(|t| {
+                t.separated
+                    && !t.stale
+                    && t.turns.iter().any(|x| x.voice > 0 && x.decision.is_none())
+            })
+        })
+        .count() as u64;
+    if unnamed > 0 {
+        warnings.push(format!(
+            "{} voices that are not named yet. {} transcript shows them as Voice 1, Voice 2.",
+            plural(unnamed, "recording has", "recordings have"),
+            if unnamed == 1 { "Its" } else { "Their" }
+        ));
+    }
+    let unchecked = recordings
+        .iter()
+        .filter(|r| r.recording.time_unchecked())
+        .count() as u64;
+    if unchecked > 0 {
+        warnings.push(format!(
+            "{} a recorded time you have not checked. The exhibit prints \"Not checked\" next \
+             to {}. You can check it on the recording's page.",
+            plural(unchecked, "recording has", "recordings have"),
+            if unchecked == 1 { "it" } else { "each one" }
         ));
     }
     if messages.is_empty() && documents.is_empty() && recordings.is_empty() {
@@ -403,6 +444,13 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
     }
     if !documents.is_empty() {
         parts.push(plural(documents.len() as u64, "document", "documents"));
+    }
+    if !recordings.is_empty() {
+        parts.push(plural(
+            recordings.len() as u64,
+            "recorded conversation",
+            "recorded conversations",
+        ));
     }
     let fmt = |t: DateTime<Utc>| {
         format!(
@@ -921,34 +969,57 @@ fn write_files(
         let Some(rel) = &r.audio_file_in_exhibit else {
             continue;
         };
-        let bytes = match core.with_vault(|open| Ok(open.vault.read_blob(&r.recording.sha256))) {
-            Ok(Ok(bytes)) => bytes,
-            Ok(Err(_)) => {
-                return Err(ApiError::internal(format!(
-                    "The stored copy of the recording \"{}\" could not be read, so the \
-                     exhibit was not saved. Use \"Check this case\" in Settings.",
-                    r.recording.title
-                )));
-            }
-            Err(_) => {
-                return Err(ApiError::new(
-                    ErrorCode::NoCaseOpen,
-                    "The case locked while the exhibit was being saved. Unlock it and try \
-                     again.",
-                ));
-            }
+        // Streamed from the vault (a recording can be several GB): never held in memory whole,
+        // and the vault is not held while it copies. The reader checks the SHA-256 at the end;
+        // the copy is hashed again on disk, and a partial or wrong copy is removed.
+        let unreadable = || {
+            ApiError::internal(format!(
+                "The stored copy of the recording \"{}\" could not be read, so the exhibit \
+                 was not saved. Use \"Check this case\" in Settings.",
+                r.printed_title()
+            ))
         };
-        if sha256_bytes(&bytes) != r.recording.sha256 {
-            return Err(ApiError::internal(format!(
-                "The stored copy of the recording \"{}\" does not match its SHA-256, so the \
-                 exhibit was not saved. Use \"Check this case\" in Settings.",
-                r.recording.title
-            )));
-        }
+        let mut reader =
+            match core.with_vault(|open| Ok(open.vault.open_blob_reader(&r.recording.sha256))) {
+                Ok(Ok(reader)) => reader,
+                Ok(Err(_)) => return Err(unreadable()),
+                Err(_) => {
+                    return Err(ApiError::new(
+                        ErrorCode::NoCaseOpen,
+                        "The case locked while the exhibit was being saved. Unlock it and try \
+                         again.",
+                    ));
+                }
+            };
         let path = rel
             .split('/')
             .fold(dir.to_path_buf(), |p, part| p.join(part));
-        write_new(&path, &bytes).map_err(|e| ApiError::io("save a recording's audio file", &e))?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| ApiError::io("save a recording's audio file", &e))?;
+        let copied = std::io::copy(&mut reader, &mut file).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(e) = copied {
+            let _ = fs::remove_file(&path);
+            return Err(if e.kind() == std::io::ErrorKind::InvalidData {
+                unreadable()
+            } else {
+                ApiError::io("save a recording's audio file", &e)
+            });
+        }
+        match vault_core::hash::sha256_file(&path) {
+            Ok((sha, _)) if sha == r.recording.sha256 => {}
+            _ => {
+                let _ = fs::remove_file(&path);
+                return Err(ApiError::internal(format!(
+                    "The stored copy of the recording \"{}\" does not match its SHA-256, so \
+                     the exhibit was not saved. Use \"Check this case\" in Settings.",
+                    r.printed_title()
+                )));
+            }
+        }
         sum_names.push((rel.clone(), ExportFileKind::RecordingAudio));
     }
 

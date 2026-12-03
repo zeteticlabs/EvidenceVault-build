@@ -1205,7 +1205,6 @@ fn recordings_are_listened_to_overnight_one_unit_each() {
     let (core, rx) = core_in(tmp.path());
     let script = Arc::new(Script::default());
     core.set_overnight_engines(Arc::new(FakeEngines(Arc::clone(&script))));
-    core.set_speaker_test_engine(Some(Arc::new(TwoVoices)));
     open(&core, &dir);
 
     // A 4.5 s fictional recording (a tone), added as a file.
@@ -1221,6 +1220,19 @@ fn recordings_are_listened_to_overnight_one_unit_each() {
     let done = wait_for(&rx, "recordings-add-done", Some(&job));
     assert!(done["error"].is_null(), "{done}");
     let rec = core.recordings_list().expect("list")[0].id.clone();
+
+    // Only a recording waits and the speaker files are missing: the plan she agrees to shows
+    // their download (size, disk check and the online notice follow from it).
+    let plan = core.overnight_plan().expect("plan");
+    let speech = plan
+        .downloads
+        .iter()
+        .find(|d| d.kind == desktop::types::ModelKind::Speech)
+        .expect("a speech download for the recording");
+    assert!(!speech.present);
+    assert_eq!(speech.bytes, transcribe::SPEAKER_MODELS.total_size());
+    assert!(plan.download_bytes >= transcribe::SPEAKER_MODELS.total_size());
+    core.set_speaker_test_engine(Some(Arc::new(TwoVoices)));
 
     let job = core.overnight_start(false).expect("start").job;
     let done = wait_for(&rx, "overnight-done", Some(&job));

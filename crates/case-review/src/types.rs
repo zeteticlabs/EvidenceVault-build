@@ -199,6 +199,8 @@ pub enum ReviewSection {
     Months,
     Patterns,
     VoiceNotes,
+    /// Recorded conversations ("Who is speaking?" cards first).
+    Recordings,
     Checks,
 }
 

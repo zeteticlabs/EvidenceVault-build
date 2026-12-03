@@ -59,6 +59,15 @@
 
 /* ---------- The player ---------- */
 
+/* On a recording's page the player stays in view while she reads down the transcript. */
+.player-pin {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 6px 0;
+  background: var(--bg);
+}
+
 .player {
   display: flex;
   flex-wrap: wrap;

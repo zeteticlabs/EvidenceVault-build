@@ -526,7 +526,7 @@ export function AnswerView({ answer, tz, turnId }: { answer: AssistantAnswer; tz
                 id={sourceId(s.label)}
                 picked={picked === s.label}
                 onOpen={() => {
-                  if (s.kind === "recording" && s.recording_id) openRecording(go, "ask", s.recording_id, s.offset_ms ?? 0);
+                  if (s.kind === "recording" && s.recording_id) openRecording(go, "ask", s.recording_id, s.offset_ms ?? 0, null, true);
                   else go("timeline", s.item_id);
                 }}
               />
@@ -556,7 +556,12 @@ export function SourceItem(props: { s: AnswerSource; tz: string; id: string; pic
         <span className="src-who">{sourceWho(s)}</span>
       </div>
       {rec && <div className="src-kind">Recorded conversation, {at}</div>}
-      {s.when_utc && <div className="meta">{formatDateTime(s.when_utc, tz)}</div>}
+      {s.when_utc && (
+        <div className="meta">
+          {formatDateTime(s.when_utc, tz)}
+          {rec && s.time_unchecked && <span className="src-time-unchecked"> · time not checked</span>}
+        </div>
+      )}
       <blockquote className="src-excerpt">{s.excerpt}</blockquote>
       {rec && <p className="meta src-machine">From a machine transcript of a recording.</p>}
       <button type="button" className="btn btn-link btn-sm" onClick={props.onOpen}>

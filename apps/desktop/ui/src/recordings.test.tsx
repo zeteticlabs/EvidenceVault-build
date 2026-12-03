@@ -30,6 +30,7 @@ import { SpeakerCardView } from "./components/SpeakerCard.tsx";
 import { ExhibitRecordings, EXHIBIT_MACHINE_LINE } from "./components/ExhibitRecordings.tsx";
 import { SourceItem, sourceWho } from "./screens/Ask.tsx";
 import { FIRST_HEADLINE, FirstLaunch, VOICE_MEMOS_LINE } from "./screens/FirstLaunch.tsx";
+import { NOT_HER_VOICE_LINE } from "./lib/recordings.ts";
 import { bringInLabel } from "./screens/BringInMessages.tsx";
 import { turnAt, turnWho } from "./screens/Recording.tsx";
 import { chipWords } from "./screens/MorningReview.tsx";
@@ -153,6 +154,13 @@ describe("step 1: the Recordings card", () => {
     const b = listenBefore([rec({ state: "Named" }), rec({ state: "NotListened" })]);
     expect(b.willDo[0]).toContain("tell the voices apart");
     expect(b.extra).toBe("Listening again to 1 recording clears your choices of who is speaking in it. You will be asked again.");
+  });
+
+  it("the listen estimate is never below the measured speed", () => {
+    const b = listenBefore([rec({ duration_ms: 25 * 60_000 })]);
+    // 25 minutes at 11.25 + 9.915 s per minute is about 8.8 minutes of work.
+    expect(b.duration.low_s).toBeGreaterThanOrEqual(25 * 21.165);
+    expect(b.duration.high_s).toBeGreaterThanOrEqual(25 * 21.165 * 1.4);
   });
 });
 
@@ -441,7 +449,7 @@ describe("exhibit: the Recordings list", () => {
     rec({ id: "rec-b", title: "Voicemail", recorded_utc: "2025-05-01T12:00:00Z", needs_time_check: true, time_source: "FileDate" }),
     rec({ id: "rec-c", title: "No time", recorded_utc: null }),
   ];
-  const props = { recs, onToggle: () => undefined, onAudio: () => undefined, tz: TZ, onChanged: () => undefined };
+  const props = { recs, onToggle: () => undefined, onAudio: () => undefined, printTitles: false, onPrintTitles: () => undefined, tz: TZ, onChanged: () => undefined };
 
   it("starts with the recordings inside the chosen dates (all when there are no dates)", () => {
     expect(recordingsInDates(recs, null, null)).toEqual(["rec-a", "rec-b", "rec-c"]);
@@ -456,6 +464,15 @@ describe("exhibit: the Recordings list", () => {
     expect(html).toContain(CONSENT_NOTE);
     expect(html.indexOf(CONSENT_NOTE)).toBeGreaterThan(html.indexOf("Voicemail"));
     expect(html).toContain("Time not checked.");
+  });
+
+  it("titles are not printed unless she turns it on, and a recording without her voice says so", () => {
+    const html = render(
+      createElement(ExhibitRecordings, { ...props, recs: [{ ...recs[0]!, not_her_voice: true }], chosen: ["rec-a"], includeAudio: true }),
+    );
+    expect(html).toContain("Print the recordings&#x27; titles and file names");
+    expect(html).not.toMatch(/type="checkbox" checked=""[^>]*>\s*<span>\s*Print/);
+    expect(html).toContain(NOT_HER_VOICE_LINE);
   });
 
   it("no consent note when no recording is chosen", () => {

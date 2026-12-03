@@ -237,7 +237,7 @@ jobs:
     name: overnight speed benchmark (CPU only)
     needs: package
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -316,15 +316,67 @@ jobs:
             $tts.SetOutputToNull()
             $list += [pscustomobject]@{ voice = $who; text = $turns[$i][1]; wav = $wav }
           }
-          $tts.Dispose()
           $list | ConvertTo-Json | Set-Content -Encoding utf8 two-voice-turns/turns.json
           python .github/scripts/recordings_ci.py join two-voice-turns/turns.json two-voices.wav two-voices-truth.json
+          # Known limit (recorded, not asserted): two voices of the same gender. With only one
+          # voice per gender on the runner, one voice at two speaking rates stands in (weaker).
+          $groups = $installed | Group-Object Gender | Where-Object { $_.Count -ge 2 } | Select-Object -First 1
+          if ($groups) { $c = $groups.Group[0].Name; $d = $groups.Group[1].Name; $stand = $false }
+          else { $c = $a; $d = $a; $stand = $true }
+          "same gender: $c / $d (stand-in: $stand)"
+          New-Item -ItemType Directory -Force same-voice-turns | Out-Null
+          $same = @()
+          for ($i = 0; $i -lt $turns.Count; $i++) {
+            $who = $turns[$i][0]
+            $tts.SelectVoice($(if ($who -eq "A") { $c } else { $d }))
+            if ($stand) { $tts.Rate = $(if ($who -eq "A") { -3 } else { 2 }); $tts.Volume = $(if ($who -eq "A") { 100 } else { 75 }) } else { $tts.Rate = -1; $tts.Volume = 100 }
+            $wav = Join-Path $PWD "same-voice-turns/turn-$i.wav"
+            $tts.SetOutputToWaveFile($wav, $fmt)
+            $tts.Speak($turns[$i][1])
+            $tts.SetOutputToNull()
+            $same += [pscustomobject]@{ voice = $who; text = $turns[$i][1]; wav = $wav }
+          }
+          $tts.Dispose()
+          $same | ConvertTo-Json | Set-Content -Encoding utf8 same-voice-turns/turns.json
+          python .github/scripts/recordings_ci.py join same-voice-turns/turns.json same-voices.wav same-voices-truth.json
+          # Known limit: turn changes with almost no pause (0.15 s).
+          python .github/scripts/recordings_ci.py join two-voice-turns/turns.json quick-turns.wav quick-turns-truth.json 150 1
+          # About an hour: the two-voice conversation 60 times, for memory and speed on a long file.
+          python .github/scripts/recordings_ci.py join two-voice-turns/turns.json long.wav long-truth.json 700 60
       - name: Two-voice test
         run: |
           bench-bin/examples/recording_bench.exe bench-models two-voices.wav > recording-bench.json
           python .github/scripts/recordings_ci.py check two-voices-truth.json recording-bench.json
+      - name: Known limits (quick turn changes, same-gender voices), recorded in bench.json
+        run: |
+          bench-bin/examples/recording_bench.exe bench-models quick-turns.wav > quick-turns-bench.json
+          python .github/scripts/recordings_ci.py report quick-turns quick-turns-truth.json quick-turns-bench.json quick-turns-result.json
+          bench-bin/examples/recording_bench.exe bench-models same-voices.wav > same-voices-bench.json
+          python .github/scripts/recordings_ci.py report same-gender same-voices-truth.json same-voices-bench.json same-voices-result.json
+      - name: An hour-long recording (time and peak memory; fails over the memory budget)
+        shell: pwsh
+        run: |
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath bench-bin/examples/recording_bench.exe -ArgumentList "bench-models","long.wav" -RedirectStandardOutput long-bench.json -RedirectStandardError long-bench.err -PassThru -NoNewWindow
+          $null = $p.Handle
+          $peak = 0
+          while (-not $p.HasExited) {
+            try { $p.Refresh(); if ($p.PeakWorkingSet64 -gt $peak) { $peak = $p.PeakWorkingSet64 } } catch {}
+            Start-Sleep -Milliseconds 500
+          }
+          $p.WaitForExit()
+          $sw.Stop()
+          Get-Content long-bench.err -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "recording_bench failed on the long recording (exit $($p.ExitCode))" }
+          $mb = [math]::Round($peak / 1MB)
+          "long recording: $([math]::Round($sw.Elapsed.TotalSeconds)) s, peak $mb MB"
+          @{ wall_s = [math]::Round($sw.Elapsed.TotalSeconds, 1); peak_mb = $mb } | ConvertTo-Json | Set-Content -Encoding utf8 long-run.json
+          python .github/scripts/recordings_ci.py report long-recording long-truth.json long-bench.json long-result.json long-run.json
+          if ($LASTEXITCODE -ne 0) { throw "the long recording is over the memory budget" }
       - name: Run the benchmark
-        run: python .github/scripts/bench.py run bench-bin/evidence-vault.exe bench-bin/examples/transcribe_bench.exe bench-models voice-note.wav bench.json recording-bench.json
+        run: |
+          python .github/scripts/bench.py run bench-bin/evidence-vault.exe bench-bin/examples/transcribe_bench.exe bench-models voice-note.wav bench.json recording-bench.json
+          python .github/scripts/recordings_ci.py merge bench.json quick-turns-result.json same-voices-result.json long-result.json
       - name: Upload bench.json
         uses: actions/upload-artifact@v4
         with:

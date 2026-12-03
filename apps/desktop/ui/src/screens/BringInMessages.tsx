@@ -16,7 +16,7 @@ import { screenForStep, stepAction, useCaseHome } from "../state/path.ts";
 import type { SourceRecordings } from "../ipc-types.ts";
 import { RecordingsCard, VoiceMemosChecklist, defaultMemoKeys } from "../components/RecordingsCard.tsx";
 import { AddRecordingsJob } from "../components/RecordingJobs.tsx";
-import { CONSENT_NOTE, RECORDING_EXTENSIONS, STEP1_LABEL } from "../lib/recordings.ts";
+import { CONSENT_NOTE, RECORDING_EXTENSIONS, STEP1_LABEL, VOICE_MEMOS_HOW_TO, listedNotInBackup } from "../lib/recordings.ts";
 
 /** The wizard's steps. "Password" shows only for a backup that needs one. */
 export function importSteps(needsPassword: boolean): string[] {
@@ -439,9 +439,24 @@ export function BringInMessages() {
             extra: (
               <>
                 {recDone && recDone.listed_not_in_backup > 0 && (
-                  <p className="meta">
-                    {plural(recDone.listed_not_in_backup, "more recording is", "more recordings are")} listed on the phone, but their sound is not in this backup. They are probably kept only in iCloud.
-                  </p>
+                  <div className="stack-sm">
+                    <p className="meta">
+                      {listedNotInBackup(recDone.listed_not_in_backup, "Everything else came in.").what}{" "}
+                      {listedNotInBackup(recDone.listed_not_in_backup, "Everything else came in.").safe}
+                    </p>
+                    <div>
+                      <button type="button" className="btn btn-sm" onClick={() => void pickRecordingFiles()}>
+                        Add recording files
+                      </button>
+                    </div>
+                    <Details summary="How to get them from your iPhone">
+                      <ol className="plain-ol">
+                        {VOICE_MEMOS_HOW_TO.map((t) => (
+                          <li key={t}>{t}</li>
+                        ))}
+                      </ol>
+                    </Details>
+                  </div>
                 )}
                 {recDone && recDone.added > 0 && (
                   <p className="meta">They will be listened to in the overnight review, or open one from your timeline.</p>

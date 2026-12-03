@@ -4,6 +4,8 @@
 //! - [`retrieval`]: picks the case items (and code-computed facts) sent to the model.
 //! - [`prompt`]: the system prompt and the starter questions.
 //! - [`verify`]: checks an answer against the items before it is shown.
+//! - [`speakers`]: who a sentence says spoke, for recorded-conversation lines (shared with
+//!   the overnight check).
 //!
 //! Nothing here runs a model or touches the network.
 
@@ -13,6 +15,7 @@ pub mod labels;
 pub mod prompt;
 pub mod retrieval;
 pub mod safety;
+pub mod speakers;
 pub mod verify;
 
 pub use catalog::{

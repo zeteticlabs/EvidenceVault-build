@@ -590,6 +590,7 @@ fn full_flow_from_backup_to_exhibit_to_wipe() -> TestResult {
         print_tag_names: false,
         recording_ids: Vec::new(),
         include_recording_audio: true,
+        print_recording_titles: false,
     };
     let preview = core.export_preview(&spec)?;
     assert_eq!(preview.selected_messages, 1);

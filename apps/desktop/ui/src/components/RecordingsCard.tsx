@@ -12,6 +12,7 @@ import {
   NO_VOICE_MEMOS,
   RECORDING_EXTENSIONS,
   VOICE_MEMOS_HOW_TO,
+  VOICE_MEMOS_UNREADABLE,
   formatLength,
   listedNotInBackup,
 } from "../lib/recordings.ts";
@@ -132,6 +133,34 @@ export function VoiceMemosChecklist(props: {
 }) {
   const f = props.found;
   if (!f) return <p className="meta" role="status">Looking for Voice Memos in this backup…</p>;
+  if (f.read_error) {
+    const t = VOICE_MEMOS_UNREADABLE;
+    return (
+      <section className="section stack-sm" aria-labelledby="memos-h">
+        <h2 id="memos-h" className="field-label">
+          Voice Memos
+        </h2>
+        <div className="msg msg-warn" role="note">
+          <p>
+            <strong>{t.what}</strong> {t.safe}
+          </p>
+          <p>{t.next}</p>
+        </div>
+        <div>
+          <button type="button" className="btn" onClick={props.onAddFiles}>
+            {t.button}
+          </button>
+        </div>
+        <Details summary="How to get them from your iPhone">
+          <ol className="plain-ol">
+            {VOICE_MEMOS_HOW_TO.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+        </Details>
+      </section>
+    );
+  }
   if (f.found.length === 0) {
     const t = f.listed_not_in_backup > 0 ? listedNotInBackup(f.listed_not_in_backup) : NO_VOICE_MEMOS;
     return (
@@ -178,7 +207,8 @@ export function VoiceMemosChecklist(props: {
       </ul>
       {f.listed_not_in_backup > 0 && (
         <p className="meta">
-          {listedNotInBackup(f.listed_not_in_backup).what} {listedNotInBackup(f.listed_not_in_backup).safe}{" "}
+          {listedNotInBackup(f.listed_not_in_backup, "Everything else is listed above.").what}{" "}
+          {listedNotInBackup(f.listed_not_in_backup, "Everything else is listed above.").safe}{" "}
           <button type="button" className="btn btn-link btn-sm" onClick={props.onAddFiles}>
             Add recording files
           </button>

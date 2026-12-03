@@ -874,6 +874,22 @@ fn recording_paraphrase_and_wrong_speaker_are_dropped() {
         &mixed("Voice 2 (not confirmed)", false),
     );
     assert_eq!(v.removed.len(), 1);
+    // Any verb, the name after the quote, or "Alex:": her own words never go in Alex's mouth.
+    let me = mixed("You", true);
+    for s in [
+        "Alex yelled \"I won't bring them on Saturday\" [S12].",
+        "\"I won't bring them on Saturday,\" said Alex [S12].",
+        "Alex: \"I won't bring them on Saturday\" [S12].",
+        "Alex insisted, \"I won't bring them on Saturday\" [S12].",
+    ] {
+        assert_eq!(verify(s, &me).removed.len(), 1, "kept: {s}");
+    }
+    // A paraphrase naming an unconfirmed voice, with any verb.
+    let v = verify(
+        "Alex threatened to keep the children this weekend [S12].",
+        &mixed("Voice 2 (not confirmed)", false),
+    );
+    assert_eq!(v.removed.len(), 1);
     // A quote split across two turns is not one quote.
     let mut ev = mixed("Alex Example", true);
     ev.items

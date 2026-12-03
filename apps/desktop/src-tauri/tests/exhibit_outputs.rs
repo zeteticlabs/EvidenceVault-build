@@ -145,6 +145,7 @@ fn spec(out: &Path, label: &str) -> ExportSpec {
         print_tag_names: true,
         recording_ids: Vec::new(),
         include_recording_audio: true,
+        print_recording_titles: false,
     }
 }
 

@@ -10,7 +10,6 @@ import type { ApiError, RecordingSummary, TranscribeStatus } from "../ipc-types.
 import { formatCount, plural } from "../lib/format.ts";
 import {
   CONSENT_NOTE,
-  SPEAKER_FILES_MISSING,
   addDoneWords,
   listenActivity,
   listenBefore,
@@ -24,6 +23,7 @@ import { openRecording } from "../state/recordingNav.ts";
 import type { CaseScreen } from "../state/app.ts";
 import { plugInNeeds } from "../screens/AddDocuments.tsx";
 import { JobCard, type JobStepView } from "./JobCard.tsx";
+import { SpeechFilesCard } from "./SpeechFilesCard.tsx";
 import { ErrorBox } from "./ui.tsx";
 
 /** "Kitchen talk.m4a" from a path. */
@@ -178,17 +178,19 @@ export function ListenJob(props: {
 }) {
   const { go } = useApp();
   const job = useJob("recordingsListen");
+  const download = useJob("speechDownload");
   const [st, setSt] = useState<TranscribeStatus | null>(null);
   const [onAc, setOnAc] = useState<boolean | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const progress = job?.progress ?? null;
   const fraction = progress ? (progress.index - 1 + (progress.phase === "Separating" ? 0.7 : 0.1)) / Math.max(1, progress.total) : null;
   const timeLeft = useTimeLeft(!!job?.running, fraction);
+  const [checked, setChecked] = useState(0);
   useEffect(() => {
     if (!props.offer || job) return;
     api.transcribeStatus().then(setSt, () => setSt(null));
     void api.powerStatus().then((p) => setOnAc(p.on_ac_power), () => setOnAc(null));
-  }, [props.offer, job]);
+  }, [props.offer, job, checked]);
 
   const start = async () => {
     setError(null);
@@ -203,8 +205,21 @@ export function ListenJob(props: {
   if (!job) {
     if (!props.offer || props.recordings.length === 0) return null;
     const b = listenBefore(props.recordings);
-    const noSpeech = st !== null && !st.model_present;
-    const noSpeakers = st !== null && st.model_present && st.speakers_present === false;
+    // No speech files (or no files that tell voices apart): the download is offered right
+    // here, and listening follows on this same card.
+    const missing = st !== null && (!st.model_present || st.speakers_present === false);
+    if (st && (missing || download?.running || download?.done)) {
+      const one = props.recordings.length === 1 ? props.recordings[0]?.title : null;
+      return (
+        <SpeechFilesCard
+          st={st}
+          level={props.level ?? 2}
+          then={one ? `Then listen to ${one}` : `Then listen to ${plural(props.recordings.length, "recording")}`}
+          onReady={() => setChecked((n) => n + 1)}
+          onNotNow={props.onClose}
+        />
+      );
+    }
     return (
       <div className="stack-sm">
         <JobCard
@@ -219,22 +234,8 @@ export function ListenJob(props: {
             willNot: ["Nothing leaves this computer.", "Your recordings are kept exactly as they are; the text is saved beside them."],
             start: { label: props.recordings.length === 1 ? "Listen to it now" : `Listen to ${plural(props.recordings.length, "recording")} now`, onPress: () => void start() },
             more: [{ label: "Leave them for tonight", onPress: props.onClose }],
-            blocked: noSpeech
-              ? { why: "The speech files are not on this computer yet. Get them in Settings, under Transcribe voice notes.", recheck: { label: "Go to Settings", onPress: () => go("settings") } }
-              : null,
-            extra: (
-              <>
-                {b.extra && <p className="msg msg-warn">{b.extra}</p>}
-                {noSpeakers && (
-                  <div className="msg msg-warn" role="note">
-                    <strong>{SPEAKER_FILES_MISSING.what}</strong> {SPEAKER_FILES_MISSING.safe}{" "}
-                    <button type="button" className="btn btn-link btn-sm" onClick={() => go("settings")}>
-                      {SPEAKER_FILES_MISSING.button}
-                    </button>
-                  </div>
-                )}
-              </>
-            ),
+            blocked: null,
+            extra: b.extra ? <p className="msg msg-warn">{b.extra}</p> : undefined,
           }}
         />
         <ErrorBox error={error} />

@@ -94,9 +94,10 @@ pub use doc_copies::{
 pub use exhibit::{ExhibitExtras, PacketMessage, PacketRole, TaggedPacket};
 pub use pdf::{render_exhibit_pdf, render_transcript_pdf};
 pub use recordings::{
-    NOT_CHECKED_LINE, RECORDING_EXHIBIT_LINE, RecordingExhibit, RecordingLineView, RecordingView,
-    STALE_SPEAKERS_LINE, recording_audio_name, recording_chronology_text, recording_custody_json,
-    recording_source_words, recording_time_words, recording_view, speaker_key,
+    NEUTRAL_RECORDING_TITLE, NOT_CHECKED_LINE, RECORDING_EXHIBIT_LINE, RecordingExhibit,
+    RecordingLineView, RecordingView, STALE_SPEAKERS_LINE, recording_audio_name,
+    recording_chronology_text, recording_custody_json, recording_source_words,
+    recording_time_words, recording_view, speaker_key,
 };
 
 /// The bundled monochrome Noto Emoji font file (variable weight, version 3.002, SIL Open Font

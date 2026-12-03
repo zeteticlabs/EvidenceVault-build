@@ -2,7 +2,8 @@
 //! is dropped silently and counted, never shown:
 //!
 //! - NOTE: every label exists in the batch (at least one); a quotation must appear word for word
-//!   in an item the note cites; no word that labels a person (`case_assistant::labels`, on the AI's own
+//!   in an item the note cites; on recorded-conversation lines, who the note says spoke must
+//!   fit the turn (`case_assistant::speakers`: an unconfirmed voice only by its own label); no word that labels a person (`case_assistant::labels`, on the AI's own
 //!   words only, never on a quote); at most 3 per batch.
 //! - FLAG: one of the nine categories; exactly one label, present in the batch, on a message or
 //!   voice-note line; the sender matches that item's sender (first or full name, "You" for her);
@@ -151,6 +152,11 @@ fn check_note(body: &str, batch: &Batch) -> Option<ReviewNote> {
             return None;
         }
     }
+    // Recorded-conversation lines: who the note says spoke must fit the turn (an unconfirmed
+    // voice only by its own label, never a name, "you", a pronoun or a role).
+    if !note_speakers_ok(body, &cited, batch) {
+        return None;
+    }
     // The AI's own words may never label a person.
     let own = without_quotations(body);
     let own_words = words(&own);
@@ -204,6 +210,47 @@ fn check_flag(body: &str, batch: &Batch) -> Option<CheckedFlag> {
         quote: exact,
         from_me: item.from_me,
     })
+}
+
+/// The recorded-conversation speaker rules (`case_assistant::speakers`) on one NOTE.
+fn note_speakers_ok(body: &str, cited: &[&BatchItem], batch: &Batch) -> bool {
+    use case_assistant::speakers::{SpokenTurn, recording_speakers_ok};
+    fn spoken(i: &BatchItem) -> Option<SpokenTurn<'_>> {
+        (i.kind == ItemKind::Recording).then(|| SpokenTurn {
+            who: &i.who,
+            confirmed: turn_confirmed(i),
+            text: &i.text,
+        })
+    }
+    let turns: Vec<SpokenTurn> = cited.iter().filter_map(|i| spoken(i)).collect();
+    let bind = |q: &str| -> Option<SpokenTurn<'_>> {
+        cited
+            .iter()
+            .find(|i| i.kind == ItemKind::Recording && contains_words(&i.text, q))
+            .and_then(|i| spoken(i))
+    };
+    let senders: Vec<&str> = cited
+        .iter()
+        .filter(|i| matches!(i.kind, ItemKind::Message | ItemKind::VoiceNote))
+        .map(|i| if i.from_me { "You" } else { i.who.as_str() })
+        .collect();
+    let names: Vec<&str> = batch
+        .items
+        .iter()
+        .filter(|i| match i.kind {
+            ItemKind::Recording => turn_confirmed(i),
+            ItemKind::Document => false,
+            _ => true,
+        })
+        .map(|i| i.who.as_str())
+        .collect();
+    recording_speakers_ok(body, &bind, &turns, &senders, &names)
+}
+
+/// True when she named the turn's voice (its line shows her choice, not "Voice 2 (not
+/// confirmed)" or "Voice (not separated)").
+fn turn_confirmed(item: &BatchItem) -> bool {
+    !(item.who.starts_with("Voice ") || item.who.is_empty())
 }
 
 /// A recording turn may carry a FLAG only when she named its voice as herself or a person in

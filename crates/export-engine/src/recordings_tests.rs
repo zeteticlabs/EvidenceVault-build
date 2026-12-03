@@ -13,9 +13,9 @@ use vault_core::{
 use crate::testkit::{loader, sample_input, sample_request};
 use crate::tests::pdf_text_for_tests;
 use crate::{
-    ExhibitExtras, RECORDING_EXHIBIT_LINE, RecordingExhibit, STALE_SPEAKERS_LINE,
-    exhibit_custody_json, recording_audio_name, recording_time_words, recording_view,
-    render_exhibit_pdf,
+    ExhibitExtras, NEUTRAL_RECORDING_TITLE, RECORDING_EXHIBIT_LINE, RecordingExhibit,
+    STALE_SPEAKERS_LINE, exhibit_custody_json, recording_audio_name, recording_time_words,
+    recording_view, render_exhibit_pdf,
 };
 
 fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
@@ -122,6 +122,7 @@ fn exhibit(rec: Recording, rt: Option<RecordingTurns>) -> RecordingExhibit {
         source_paths: vec!["/Users/example/Kitchen talk.m4a".into()],
         audio_file_in_exhibit: Some("recordings/R-1 Kitchen talk.m4a".into()),
         separation_ids: None,
+        print_title: true,
     }
 }
 
@@ -215,17 +216,49 @@ fn speaker_key_and_turns() {
 fn audio_names_never_clash() {
     let mut taken = HashSet::new();
     assert_eq!(
-        recording_audio_name(1, "Kitchen talk.m4a", &mut taken),
+        recording_audio_name(1, "Kitchen talk.m4a", true, &mut taken),
         "recordings/R-1 Kitchen talk.m4a"
     );
     assert_eq!(
-        recording_audio_name(1, "Kitchen talk.m4a", &mut taken),
+        recording_audio_name(1, "Kitchen talk.m4a", true, &mut taken),
         "recordings/R-1 Kitchen talk (2).m4a"
     );
     assert_eq!(
-        recording_audio_name(2, "a/b:c.wav", &mut taken),
+        recording_audio_name(2, "a/b:c.wav", true, &mut taken),
         "recordings/R-2 a_b_c.wav"
     );
+    // Titles not printed (the default): the reference and the extension only.
+    assert_eq!(
+        recording_audio_name(3, "Main Street 14.m4a", false, &mut taken),
+        "recordings/R-3.m4a"
+    );
+    assert_eq!(
+        recording_audio_name(3, "Main Street 14.m4a", false, &mut taken),
+        "recordings/R-3 (2).m4a"
+    );
+}
+
+/// A Voice Memos title can be the place it was recorded: unless she chooses to print titles,
+/// the PDF, the chronology and the source line never show it; the custody record keeps it.
+#[test]
+fn titles_are_not_printed_unless_she_asks() {
+    let mut rec = recording("Mp4Header", false);
+    rec.title = "14 Main Street".into();
+    let mut ex = exhibit(rec, Some(turns(false)));
+    ex.print_title = false;
+    let view = recording_view(&ex, 3, New_York);
+    assert_eq!(view.title, NEUTRAL_RECORDING_TITLE);
+    let (what, _) = crate::recording_chronology_text(&ex, New_York);
+    assert!(what.starts_with("Recorded conversation, "), "{what}");
+    assert!(!what.contains("Main Street"), "{what}");
+    assert_eq!(
+        crate::recording_source_words(&ex.recording, None, false),
+        "A file added to the case"
+    );
+    let custody = crate::recording_custody_json(&ex).to_string();
+    assert!(custody.contains("14 Main Street"));
+    ex.print_title = true;
+    assert_eq!(recording_view(&ex, 3, New_York).title, "14 Main Street");
 }
 
 #[test]

@@ -51,6 +51,9 @@ pub struct AssembleInput {
     /// code over every message, whatever the AI managed to read: the safety block then shows
     /// even when a month could not be read.
     pub case_safety: bool,
+    /// The danger cue is only in recorded conversations (not in any message or voice note):
+    /// the pointer then goes to the recordings, not to Patterns.
+    pub safety_only_in_recordings: bool,
 }
 
 /// "March 2024" for "2024-03".
@@ -139,6 +142,12 @@ pub fn assemble(input: AssembleInput) -> MorningReview {
             plural(input.voice_notes.transcribed, "voice note", "voice notes")
         ));
     }
+    if input.recordings.listened > 0 {
+        parts.push(format!(
+            "listened to {}",
+            plural(input.recordings.listened, "recording", "recordings")
+        ));
+    }
     if !input.answers.is_empty() {
         parts.push(format!(
             "answered {}",
@@ -175,6 +184,12 @@ pub fn assemble(input: AssembleInput) -> MorningReview {
             plural(input.voice_notes.minutes.max(1), "minute", "minutes")
         ));
     }
+    if input.recordings.listened > 0 {
+        found.push(format!(
+            "{} turned into text, with the voices told apart.",
+            plural(input.recordings.listened, "recording", "recordings")
+        ));
+    }
     if !input.answers.is_empty() {
         found.push(format!(
             "{} answered, with sources.",
@@ -186,8 +201,26 @@ pub fn assemble(input: AssembleInput) -> MorningReview {
     let mut look_first = Vec::new();
     if safety {
         look_first.push(LookFirst {
-            label: "Some messages mention harm or danger. Help is listed at the top.".into(),
-            section: ReviewSection::Patterns,
+            label: "Some of your records mention harm or danger. Help is listed at the top.".into(),
+            section: if input.safety_only_in_recordings {
+                ReviewSection::Recordings
+            } else {
+                ReviewSection::Patterns
+            },
+        });
+    }
+    // Naming the voices is what lets Patterns use a recording: ahead of everything but safety.
+    if !input.recordings.awaiting_names.is_empty() {
+        look_first.push(LookFirst {
+            label: format!(
+                "Who is speaking? {}",
+                plural(
+                    input.recordings.awaiting_names.len() as u64,
+                    "recording needs you",
+                    "recordings need you"
+                )
+            ),
+            section: ReviewSection::Recordings,
         });
     }
     if patterns.pending > 0 {

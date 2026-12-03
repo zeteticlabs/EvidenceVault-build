@@ -94,7 +94,8 @@ the **Recordings of conversations** card.
 **Not in the backup?** Voice Memos kept in iCloud are often not inside the phone backup. Then
 the app says so, and you can get them from the iPhone yourself: open **Voice Memos**, choose a
 recording, tap **Share**, then **Save to Files** (or email it to yourself), copy it to this PC
-and use **Add recording files**.
+and use **Add recording files**. If the app found the Voice Memos list in the backup but could
+not read it, it says so on the same card; the other way in still works.
 
 The files are copied into your locked case byte for byte, with their fingerprint (SHA-256);
 the originals on this PC are never changed. The app then listens to each recording on this PC,
@@ -102,10 +103,20 @@ writes what was said, and tells the voices apart. It asks you **Who is speaking?
 recording: play each voice and choose Me, the other person, someone else, or not sure. The
 transcript and speaker labels are made by a machine, so check them against the audio.
 
+When the files for listening are not on this PC yet, the recording's page offers **Download
+the speech files** right there (once, about 0.7 GB), then listens.
+
 **Before you use a recording:** some states require everyone in a conversation to agree to
 being recorded. Ask a lawyer or legal aid office before you use or share a recording. (This is
 not legal advice; the app shows the same note when you add recordings and when you put one in
-an exhibit.)
+an exhibit. If you say you are not one of the voices, it shows a stronger note on that
+recording.)
+
+**In an exhibit**, a recording is printed as "Recorded conversation" and its audio file gets a
+plain number (`R-1`, `R-2`, …) unless you tick **Print the recordings' titles and file names**,
+because a title like "Kitchen" can say more than you mean to. The custody record keeps the
+original title and file name either way. Voices you have not named and times you have not
+checked are listed as warnings before you make the exhibit.
 
 ## 5. Preparing your case overnight
 
@@ -128,9 +139,12 @@ How long it takes, on a laptop like an Intel Core i7 with 16 GB of memory and no
   **6 to 8½ hours**. That is one night if you start in the evening. The screen shows the range
   for your own case before you start, and it gets more exact after the speed check.
 - **A big case** (more than about 11,000 messages) can take **two nights** on a laptop like this.
-- **Recordings** (with the recordings update) add about **20 to 30 minutes for each hour of
-  recordings**: listening and telling the voices apart. The 36 MB for telling voices apart
-  comes down with the voice-note files. The card's estimate includes your recordings.
+- **Recordings** (with the recordings update) add about **23 to 32 minutes for each hour of
+  recordings** on a laptop like this (about 21 seconds per minute of audio, measured on the
+  Windows test machines, plus a margin): listening and telling the voices apart. The 36 MB for
+  telling voices apart comes down with the voice-note files. The card's estimate includes your
+  recordings, and the morning review says how many recordings it listened to and which ones
+  still need you to say **Who is speaking?**.
 
 When it needs more than one night, the card says so at the top ("This takes about two nights
 on this computer") and gives you a plan:

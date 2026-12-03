@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::labels::labels_a_person;
 use crate::prompt::SAFETY_BLOCK;
 use crate::retrieval::{Evidence, EvidenceItem, EvidenceKind};
+use crate::speakers::{SpokenTurn, recording_speakers_ok};
 
 /// Least words in a double-quoted span before it is checked (every one is).
 const MIN_QUOTE_WORDS: usize = 1;
@@ -683,111 +684,6 @@ fn speaker_matches(unit: &str, cited: &[&EvidenceItem]) -> bool {
     true
 }
 
-/// Who a sentence says spoke.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Attribution {
-    /// No speaker named.
-    None,
-    /// The voice's own label: "Voice 2", "a voice", "an unconfirmed voice", "someone in the
-    /// recording".
-    Voice,
-    /// "you" or "I".
-    Me,
-    /// he, she, they.
-    Pronoun,
-    /// "the other parent", "the father", "her ex", ...
-    Role,
-    /// A capitalised name (lowercased here).
-    Name(String),
-}
-
-const PRONOUNS: [&str; 6] = ["he", "she", "they", "him", "her", "them"];
-const ROLES: [&str; 14] = [
-    "parent",
-    "coparent",
-    "father",
-    "mother",
-    "dad",
-    "mom",
-    "mum",
-    "ex",
-    "husband",
-    "wife",
-    "partner",
-    "spouse",
-    "boyfriend",
-    "girlfriend",
-];
-
-/// The speaker a sentence names before its first speaker verb (outside quotations).
-fn attribution(unit: &str) -> Attribution {
-    let mut own = unit.to_string();
-    for q in quotations(unit) {
-        own = own.replacen(&q, " ", 1);
-    }
-    let tokens: Vec<&str> = own
-        .split_whitespace()
-        .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|t| !t.is_empty())
-        .collect();
-    let Some(verb) = tokens
-        .iter()
-        .position(|t| SPEAKER_VERBS.contains(&t.to_lowercase().as_str()))
-    else {
-        return Attribution::None;
-    };
-    let before: Vec<&str> = tokens[..verb]
-        .iter()
-        .rev()
-        .copied()
-        .filter(|t| {
-            !matches!(
-                t.to_lowercase().as_str(),
-                "not" | "confirmed" | "also" | "then"
-            )
-        })
-        .collect();
-    let Some(first) = before.first() else {
-        return Attribution::None;
-    };
-    let lower = first.to_lowercase();
-    let second = before.get(1).map(|s| s.to_lowercase());
-    if lower.chars().all(|c| c.is_ascii_digit()) && second.as_deref() == Some("voice") {
-        return Attribution::Voice;
-    }
-    match lower.as_str() {
-        "voice" | "recording" | "someone" => Attribution::Voice,
-        "you" | "i" => Attribution::Me,
-        l if PRONOUNS.contains(&l) => Attribution::Pronoun,
-        l if ROLES.contains(&l) => Attribution::Role,
-        _ if first.chars().next().is_some_and(char::is_uppercase)
-            && !NOT_NAMES.contains(&lower.as_str()) =>
-        {
-            Attribution::Name(lower)
-        }
-        _ => Attribution::None,
-    }
-}
-
-/// Whether `att` may be said of the speaker of recording item `item`.
-fn attribution_ok(att: &Attribution, item: &EvidenceItem) -> bool {
-    if item.speaker_confirmed != Some(true) {
-        // Only the voice's own label: never a name, "you", a pronoun or a role, and never an
-        // unlabelled quote (the model must write "Voice 2 (not confirmed) said").
-        return *att == Attribution::Voice;
-    }
-    let who = item.who.to_lowercase();
-    let me = who == "you";
-    let someone_else = who.starts_with("someone else");
-    match att {
-        Attribution::None | Attribution::Voice => true,
-        Attribution::Me => me,
-        // Pronouns are not checked for gender; a role only fits a person in the case.
-        Attribution::Pronoun | Attribution::Role => !me && !someone_else,
-        Attribution::Name(n) => !me && who.split(|c: char| !c.is_alphanumeric()).any(|w| w == n),
-    }
-}
-
 /// For each quotation of `unit`: the recording item it is bound to (the one cited item whose
 /// turn holds it word for word; with nothing cited, the recording turn that holds it when no
 /// typed text does), or `None` when it is not a recording quote.
@@ -825,44 +721,52 @@ fn recording_quote_items<'a>(
         .collect()
 }
 
-/// The recorded-conversation rules (docs/RECORDINGS.md section 5.1): a quote is bound to the
-/// one cited recording turn that holds it, and only that turn's speaker counts; a confirmed
-/// speaker must be the one named (a pronoun or role only for a person in the case); an
-/// unconfirmed voice may only be called by its label, and an unlabelled quote of it fails.
+/// The recorded-conversation rules (docs/RECORDINGS.md section 5.1, [`crate::speakers`]):
+/// a quote is bound to the one cited recording turn that holds it, and only that turn's
+/// speaker counts; a confirmed speaker must be the one named (a pronoun or role only for a
+/// person in the case); an unconfirmed voice may only be called by its label, and an
+/// unlabelled quote of it fails. Every other clause's speaker must fit too.
 fn recording_quote_ok(unit: &str, cited: &[&EvidenceItem], evidence: &Evidence) -> bool {
-    let att = attribution(unit);
-    let bound = recording_quote_items(unit, cited, evidence);
-    if bound
-        .iter()
-        .flatten()
-        .any(|item| !attribution_ok(&att, item))
-    {
-        return false;
+    fn spoken(i: &EvidenceItem) -> Option<SpokenTurn<'_>> {
+        Some(SpokenTurn {
+            who: &i.who,
+            confirmed: i.speaker_confirmed == Some(true),
+            text: i.turn_text()?,
+        })
     }
-    let recordings: Vec<&EvidenceItem> = cited
-        .iter()
-        .filter(|i| i.kind == EvidenceKind::Recording)
-        .copied()
+    let bound: Vec<(String, Option<&EvidenceItem>)> = quotations(unit)
+        .into_iter()
+        .zip(recording_quote_items(unit, cited, evidence))
         .collect();
-    if recordings.is_empty() || !bound.is_empty() || att == Attribution::None {
-        return true;
-    }
-    // No quotation, but a speaker named in a sentence citing recordings: it must fit one of
-    // them, or a cited message's sender.
-    let others: Vec<&EvidenceItem> = cited
+    let bind = |q: &str| -> Option<SpokenTurn<'_>> {
+        bound
+            .iter()
+            .find(|(b, _)| b == q)
+            .and_then(|(_, item)| item.and_then(spoken))
+    };
+    let turns: Vec<SpokenTurn> = cited.iter().filter_map(|i| spoken(i)).collect();
+    let senders: Vec<&str> = cited
         .iter()
         .filter(|i| i.kind != EvidenceKind::Recording && i.kind != EvidenceKind::Fact)
-        .copied()
+        .filter(|i| i.kind != EvidenceKind::Document)
+        .map(|i| i.who.as_str())
         .collect();
-    recordings.iter().any(|r| attribution_ok(&att, r))
-        || (!others.is_empty()
-            && matches!(att, Attribution::Name(_) | Attribution::Me)
-            && speaker_matches(unit, &others))
+    let names: Vec<&str> = evidence
+        .items
+        .iter()
+        .filter(|i| match i.kind {
+            EvidenceKind::Recording => i.speaker_confirmed == Some(true),
+            EvidenceKind::Fact | EvidenceKind::Document => false,
+            _ => true,
+        })
+        .map(|i| i.who.as_str())
+        .collect();
+    recording_speakers_ok(unit, &bind, &turns, &senders, &names)
 }
 
 /// Double-quoted spans (straight or curly) and single-quoted spans of
 /// [`MIN_SINGLE_QUOTE_WORDS`] or more words in `s`.
-fn quotations(s: &str) -> Vec<String> {
+pub(crate) fn quotations(s: &str) -> Vec<String> {
     let s: String = s
         .chars()
         .map(|c| match c {
@@ -975,7 +879,7 @@ fn group_labels(inner: &str) -> Vec<String> {
 }
 
 /// `S12` -> [S12]; `S3-S5` or `S3–5` -> [S3, S4, S5]. `None` when not a label.
-fn parse_token(t: &str) -> Option<Vec<String>> {
+pub(crate) fn parse_token(t: &str) -> Option<Vec<String>> {
     let t = t.trim_matches(|c: char| c == '.' || c == ':');
     let one = |x: &str| -> Option<(char, u32)> {
         let mut cs = x.chars();
