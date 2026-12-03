@@ -57,9 +57,8 @@ export function FirstLaunch() {
               <span>
                 <span className="promise-title">Stays on this computer</span>
                 <span className="promise-text">
-                  Evidence Vault never sends your case anywhere. It goes online only if you press Download for an optional helper (the AI
-                  helper or voice-note listening), and then only to fetch that helper's files. Your messages, documents, questions and answers stay on this computer. There is no
-                  cloud and no account.
+                  Your case never leaves this computer: no cloud, no account. It goes online only when you press Download for an
+                  optional helper, and only to fetch that helper's files.
                 </span>
               </span>
             </li>
@@ -104,10 +103,13 @@ export function FirstLaunch() {
           about what to collect and share.
         </section>
 
-        <ErrorBox error={error} />
-        <button className="btn btn-primary btn-lg btn-block" onClick={() => void accept()} disabled={busy}>
-          I understand
-        </button>
+        {/* Pinned to the bottom of the window so the next step shows at 768 px height too. */}
+        <div className="welcome-actions">
+          <ErrorBox error={error} />
+          <button className="btn btn-primary btn-lg btn-block" onClick={() => void accept()} disabled={busy}>
+            I understand
+          </button>
+        </div>
       </main>
     </div>
   );

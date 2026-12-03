@@ -1536,6 +1536,35 @@ table.files th {
   font-size: 26px;
 }
 
+/* The only action stays in view on short screens (1366x768 with a taskbar). */
+.welcome-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding: 12px 0 4px;
+  margin-top: -10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-height: 820px) {
+  .center-page:has(.welcome) {
+    padding: 16px;
+  }
+  .welcome {
+    padding: 24px 32px 20px;
+    gap: 14px;
+  }
+  .welcome h1 {
+    font-size: 23px;
+  }
+  .welcome .promise-list {
+    gap: 10px;
+  }
+}
+
 .promise-list {
   list-style: none;
   margin: 0;

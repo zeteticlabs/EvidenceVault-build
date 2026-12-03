@@ -44,6 +44,16 @@ case is sent.
     the Bates page of each message.
   - `messages.csv`, one row per message, for review in a spreadsheet.
   - `SHA256SUMS`, which you can check with `shasum -a 256 -c SHA256SUMS`.
+- **Recorded conversations (contract in `docs/RECORDINGS.md`; being built).** Voice Memos
+  from the iPhone backup (both `CloudRecordings.db` and `Recordings.db`, in the Voice Memos
+  app group and `MediaDomain`), or any audio files she adds. Originals are kept byte for byte
+  with their SHA-256 and a custody record; every recording time shows where it came from and
+  "Not checked" until she checks it. Listening and speaker separation run on the computer
+  (Parakeet and sherpa-onnx's own offline diarization with pyannote segmentation 3.0 and
+  3D-Speaker CAM++); she names each voice herself, and `verify()` replays those choices from the
+  audit log. Danger cues in recordings show the safety block like messages do. A short consent
+  note (not legal advice) shows on import and in the exhibit options. Models run only on the
+  Windows CI runners, never on the developer's Mac.
 - **Ask your records (optional, off by default, desktop app on Apple Silicon Macs and
   Windows PCs with 16 GB or more; slower on Windows, which runs it on the processor).** A small model running on your own computer answers questions about your messages
   and documents, with a label on each fact that opens the item it came from. Before an answer

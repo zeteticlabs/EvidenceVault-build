@@ -73,7 +73,41 @@ these folders:
   which way is right. An exported chat is weaker evidence than a backup (the file can be
   edited), and its exhibits say so.
 
-## 4. Preparing your case overnight
+## 4. Recorded conversations
+
+> This part describes the recordings update. If step 1 in your app is still called **Bring in
+> messages** (not **Bring in your messages and recordings**), your version does not have it
+> yet; the rest of this guide is the same.
+
+If you recorded talks, for example with **Voice Memos** on your iPhone, there are two ways to
+bring them into your case. Both are in step 1, **Bring in your messages and recordings**, on
+the **Recordings of conversations** card.
+
+1. **From your phone backup.** When you open your iPhone backup in step 1, the app also looks
+   for Voice Memos in it and lists them (title, date and time, length). They come in together
+   with the messages you choose.
+2. **Add recording files.** Click **Add recording files** and choose the files, or **Choose a
+   folder**. It takes `.m4a .mp3 .wav .aac .caf .aiff .flac .opus .ogg` files. When a file
+   has no saved recording time, the app uses the file's date on this PC and asks you to check
+   it; you can type the right time, and the original stays on record.
+
+**Not in the backup?** Voice Memos kept in iCloud are often not inside the phone backup. Then
+the app says so, and you can get them from the iPhone yourself: open **Voice Memos**, choose a
+recording, tap **Share**, then **Save to Files** (or email it to yourself), copy it to this PC
+and use **Add recording files**.
+
+The files are copied into your locked case byte for byte, with their fingerprint (SHA-256);
+the originals on this PC are never changed. The app then listens to each recording on this PC,
+writes what was said, and tells the voices apart. It asks you **Who is speaking?** once per
+recording: play each voice and choose Me, the other person, someone else, or not sure. The
+transcript and speaker labels are made by a machine, so check them against the audio.
+
+**Before you use a recording:** some states require everyone in a conversation to agree to
+being recorded. Ask a lawyer or legal aid office before you use or share a recording. (This is
+not legal advice; the app shows the same note when you add recordings and when you put one in
+an exhibit.)
+
+## 5. Preparing your case overnight
 
 Step 3 in the app, **Prepare my case overnight**, reads through your whole case on this PC
 while you sleep and writes you a review to read in the morning: answers to 8 common questions,
@@ -93,6 +127,10 @@ How long it takes, on a laptop like an Intel Core i7 with 16 GB of memory and no
   **6 to 8½ hours**. That is one night if you start in the evening. The screen shows the range
   for your own case before you start, and it gets more exact after the speed check.
 - **A big case** (more than about 11,000 messages) can take **two nights** on a laptop like this.
+- **Recordings** (with the recordings update) add about **20 to 30 minutes for each hour of
+  recordings**: listening and telling the voices apart. The first time, telling voices apart
+  also needs a small download (about 36 MB) with the voice-note files. The card's estimate
+  includes your recordings.
 
 When it needs more than one night, the card says so at the top ("This takes about two nights
 on this computer") and gives you a plan:
@@ -128,7 +166,7 @@ If the night is interrupted (the battery runs low, the PC restarts, Wi-Fi drops)
 it finished is kept. Open your case and press **Continue**; a Wi-Fi drop during the download is
 retried by itself for about 40 minutes.
 
-## 5. Good to know
+## 6. Good to know
 
 - Your case stays on this computer. The app only goes online to download the AI helper files
   (for the overnight review or the optional assistant), and then only to fetch those files.
