@@ -795,9 +795,12 @@ when the files arrive.
 - Estimate (`case_review::estimate` and `.github/scripts/bench.py`, identical):
   `voice = speech_load_s + (voice_minutes + recording_minutes) * s_per_audio_minute +
   separate_minutes * s_per_separate_minute` (0 when nothing to listen to).
-- `DEFAULT_SPEED.s_per_separate_minute` = the CI measurement (section 9) x1.5. Until the
-  first CI run reports it, a placeholder of 9.0 with the comment "placeholder until the CI
-  two-voice run"; replace it in the same branch before handing over.
+- `DEFAULT_SPEED.s_per_separate_minute` = the CI measurement (section 9) x1.5: **9.915 s per
+  minute of recording** (measured 6.61 s on the 4-thread runner, run 47197304162, 2026-12-03).
+  Measured cost per hour of recordings on her laptop (x1.5), before the estimate's range:
+  listening 60 x 11.6 s = 11.6 min, telling the voices apart 60 x 9.9 s = 9.9 min, about
+  **21.5 minutes per hour of recordings** (14.3 min on the runner), plus 3.5 s to load the
+  speech files once a night.
 - Month pass: `CaseText` gains `recordings: Vec<RecordingText { id, shown_utc, title,
   turns: Vec<RecordingTurnText { voice, who: Option<String> /* confirmed name */, offset_ms,
   text }> }>`. Each joined turn is a line `(recorded conversation, Kitchen talk 12:04) Alex
@@ -1130,6 +1133,11 @@ In `.github/workflows/windows.yml` (it runs on the public build copy):
    the x1.5 value in the "her" block on runners with 4 or more threads (x1.0 otherwise, as for
    the other numbers); the job summary shows it. `DEFAULT_SPEED.s_per_separate_minute` takes
    that x1.5 value.
+
+Measured (run 47197304162, 2026-12-03, Windows Server 2025, 4 logical CPUs): the two-voice
+test passed with 2 voices found, 8 of 8 turns on the right voice and 98.1% of speech time on
+the right voice. The 58.7 s conversation took 7.5 s to listen to and 6.5 s to tell the voices
+apart: `s_per_separate_minute` 6.61 (9.915 at x1.5), `s_per_audio_minute` 7.73 (11.6).
 
 Unit tests of the pure parts (`speakers.rs`, `ingest-recordings`, vault-core, case-review,
 case-assistant, export-engine) need no model and run in the `cargo test` job (and locally under

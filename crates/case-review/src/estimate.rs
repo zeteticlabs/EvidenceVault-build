@@ -34,8 +34,8 @@ pub const DEFAULT_SPEED: SpeedProfile = SpeedProfile {
     assistant_load_s: 3.9,
     speech_load_s: 3.45,
     threads: 4,
-    // placeholder until the CI two-voice run
-    s_per_separate_minute: 9.0,
+    // CI two-voice run 47197304162: 6.61 s per audio minute on 4 threads, times 1.5.
+    s_per_separate_minute: 9.915,
 };
 
 /// The speed check takes about two minutes, while a thin laptop's processor still runs at its

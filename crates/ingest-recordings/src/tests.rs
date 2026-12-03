@@ -282,6 +282,8 @@ fn chosen_files_and_folders() {
     let outside = write("elsewhere/e.m4a");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, d.join("talks/link.m4a")).expect("symlink");
+    #[cfg(not(unix))]
+    let _ = outside; // no symlink without admin rights on Windows
     let (found, skipped) = scan_paths(&[
         d.join("talks"),
         d.join("talks/a.m4a"),
