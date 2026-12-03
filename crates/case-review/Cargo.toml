@@ -1,0 +1,23 @@
+[package]
+name = "case-review"
+description = "Pure logic for the overnight case review: month batches, Patterns checks and counts, the estimate, the morning review and its Word copy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+vault-core.workspace = true
+case-assistant.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# The "Save a copy" Word file (same version as export-engine's chronology).
+docx-rs = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true

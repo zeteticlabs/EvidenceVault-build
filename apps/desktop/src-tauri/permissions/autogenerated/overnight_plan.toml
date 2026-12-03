@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overnight-plan"
+description = "Enables the overnight_plan command without any pre-configured scope."
+commands.allow = ["overnight_plan"]
+
+[[permission]]
+identifier = "deny-overnight-plan"
+description = "Denies the overnight_plan command without any pre-configured scope."
+commands.deny = ["overnight_plan"]

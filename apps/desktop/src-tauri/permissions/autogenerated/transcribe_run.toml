@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcribe-run"
+description = "Enables the transcribe_run command without any pre-configured scope."
+commands.allow = ["transcribe_run"]
+
+[[permission]]
+identifier = "deny-transcribe-run"
+description = "Denies the transcribe_run command without any pre-configured scope."
+commands.deny = ["transcribe_run"]

@@ -1,0 +1,31 @@
+{
+  "name": "evidence-vault-desktop-ui",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Front end of the iOS Evidence Vault desktop app (Tauri 2). Runs against a mock backend in a normal browser.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit && node scripts/check-contrast.ts",
+    "contrast": "node scripts/check-contrast.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-virtual": "^3.14.31",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

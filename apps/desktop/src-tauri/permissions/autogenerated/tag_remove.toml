@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tag-remove"
+description = "Enables the tag_remove command without any pre-configured scope."
+commands.allow = ["tag_remove"]
+
+[[permission]]
+identifier = "deny-tag-remove"
+description = "Denies the tag_remove command without any pre-configured scope."
+commands.deny = ["tag_remove"]

@@ -1,0 +1,31 @@
+[package]
+name = "local-llm"
+description = "Local model runtime (llama.cpp worker process) and pinned model download for the assistant; no vault knowledge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+# The model runtime exists on Apple Silicon Macs (Metal) and 64-bit Windows (CPU only; its model code is
+# built for AVX2, see .cargo/config.toml). Elsewhere the crate builds without it and `run_worker` reports
+# Unavailable. build.rs sets `cfg(llm_runtime)` on exactly these two targets.
+# llama-cpp-2 is not semver: pinned exactly. The download uses HTTPS with rustls only.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile.workspace = true

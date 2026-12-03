@@ -1,0 +1,69 @@
+[package]
+name = "evidence-vault-desktop"
+description = "Desktop app (Tauri 2) for iOS Evidence Vault: thin commands over the library crates"
+version = "0.2.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+publish.workspace = true
+default-run = "evidence-vault"
+
+[lib]
+name = "desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "evidence-vault"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+vault-core.workspace = true
+ios-backup.workspace = true
+ingest-imessage.workspace = true
+ingest-docs.workspace = true
+ingest-whatsapp.workspace = true
+export-engine.workspace = true
+local-llm.workspace = true
+case-assistant.workspace = true
+case-review.workspace = true
+transcribe.workspace = true
+
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.7"
+
+chrono.workspace = true
+chrono-tz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+plist.workspace = true
+iana-time-zone = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+# The region's short-date order, for chat exports whose dates read both ways.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+vault-core = { workspace = true, features = ["testkit"] }
+ios-backup = { workspace = true, features = ["testkit"] }
+ingest-imessage = { workspace = true, features = ["testkit"] }
+ingest-docs = { workspace = true, features = ["testkit"] }
+ingest-whatsapp = { workspace = true, features = ["testkit"] }
+# Reading exhibit outputs in tests/exhibit_outputs.rs (the PDF text, the .docx/.xlsx parts).
+lopdf = { version = "0.47", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

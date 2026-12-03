@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "transcription",
+  "description": "Listening to voice notes on this computer: the Settings switch, the speech files' download and import, running it, and reading a transcript. Main window only.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-transcribe-status",
+    "allow-transcribe-enable",
+    "allow-transcribe-download",
+    "allow-transcribe-import-model",
+    "allow-transcribe-remove-model",
+    "allow-transcribe-run",
+    "allow-transcript-get"
+  ]
+}

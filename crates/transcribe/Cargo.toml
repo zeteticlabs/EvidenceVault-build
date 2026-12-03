@@ -1,0 +1,39 @@
+[package]
+name = "transcribe"
+description = "Offline transcription of audio attachments (voice notes) with Parakeet v3 via sherpa-onnx; pinned model download"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+vault-core.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+# Pure-Rust containers and codecs (MPL-2.0): WAV/AIFF/CAF/MP4/Ogg, PCM/AAC/MP3/ALAC/FLAC.
+symphonia = { version = "0.5.5", default-features = false, features = [
+    "wav", "aiff", "caf", "isomp4", "ogg", "mkv",
+    "pcm", "adpcm", "aac", "mp3", "alac", "flac", "vorbis",
+] }
+# Pure-Rust Opus decoder (MIT OR Apache-2.0, no unsafe, no C): WhatsApp .opus and iMessage .caf voice notes.
+opus-decoder = "=0.1.1"
+# HTTPS with rustls for the opt-in model download (same as local-llm).
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# sherpa-onnx (Apache-2.0, k2-fsa) runs the model on the CPU with onnxruntime, linked statically on
+# every platform, so there are no DLLs to ship beside the .exe. Its build script fetches the
+# matching prebuilt archive from the sherpa-onnx v2.0.3 GitHub release WITHOUT a checksum; release
+# and CI builds should instead download it themselves, check it against
+# `sherpa-onnx-archives.sha256` (this folder) and set SHERPA_ONNX_ARCHIVE_DIR to that folder.
+# Windows: the static archive is built with /MT (static C runtime). That matches the app's Windows
+# builds, which set `+crt-static` for x86_64-pc-windows-msvc (.cargo/config.toml); build.rs
+# refuses a Windows MSVC build without it rather than fail later with CRT link errors.
+sherpa-onnx = { version = "=2.0.3" }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.88"
+publish = false
+
+# Shared versions. Crates may add their own extra dependencies in their own Cargo.toml.
+[workspace.dependencies]
+vault-core = { path = "crates/vault-core" }
+ios-backup = { path = "crates/ios-backup" }
+ingest-imessage = { path = "crates/ingest-imessage" }
+ingest-docs = { path = "crates/ingest-docs" }
+ingest-whatsapp = { path = "crates/ingest-whatsapp" }
+export-engine = { path = "crates/export-engine" }
+local-llm = { path = "crates/local-llm" }
+case-assistant = { path = "crates/case-assistant" }
+case-review = { path = "crates/case-review" }
+transcribe = { path = "crates/transcribe" }
+
+# Pinned to exactly what imessage-database 5.0.1 uses: only one libsqlite3-sys may exist in the graph.
+# vault-core turns on SQLCipher for it; SQLCipher still reads plain (unkeyed) SQLite files.
+rusqlite = { version = "=0.41.1" }
+imessage-database = "=5.0.1"
+
+anyhow = "1"
+thiserror = "2"
+chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+zeroize = { version = "1.8", features = ["derive"] }
+secrecy = "0.10"
+plist = "1.10"
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "serde"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Real encrypted backups use 10,000,000 PBKDF2 rounds: keep this crate's crypto fast in dev builds too.
+[profile.dev.package.ios-backup]
+opt-level = 3

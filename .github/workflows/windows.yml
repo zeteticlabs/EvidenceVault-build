@@ -1,0 +1,286 @@
+name: windows
+
+# Builds, tests and packages the Windows app (no Windows machine is used locally).
+# macOS builds stay local. Three jobs run side by side: a cold Rust build of this workspace
+# (llama.cpp, SQLCipher/OpenSSL, Typst, Tauri) takes 35-45 minutes on a Windows runner.
+
+on:
+  push:
+    branches: [main, windows-port]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # llama.cpp with the static C runtime, like the rest of the .exe (.cargo/config.toml): the
+  # flag for cmake-rs, and the toolchain file that sets CMAKE_MSVC_RUNTIME_LIBRARY (see there).
+  LLAMA_STATIC_CRT: "1"
+  CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}\.github\cmake\static-crt.cmake
+  # Only llama.cpp's CPU code is built for AVX2 (llama-cpp-sys-2 passes GGML_* variables to
+  # cmake). The Rust code keeps the plain x86-64 baseline so the app itself starts on any 64-bit
+  # PC; the assistant is offered only when the processor has these (see .cargo/config.toml).
+  GGML_NATIVE: "OFF"
+  GGML_SSE42: "ON"
+  GGML_AVX: "ON"
+  GGML_AVX2: "ON"
+  GGML_FMA: "ON"
+  GGML_F16C: "ON"
+  GGML_BMI2: "ON"
+
+jobs:
+  lint:
+    name: fmt, clippy, UI checks
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned, checksummed sherpa-onnx static archive for the transcribe crate (no DLLs).
+      - uses: ./.github/actions/sherpa-onnx-archive
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Bumped when the C/C++ build settings change (cached llama.cpp builds keep old ones).
+          prefix-key: v3-baseline-x64
+          cache-on-failure: true
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: UI install, build, test, contrast
+        working-directory: apps/desktop/ui
+        run: |
+          npm ci
+          npm run build
+          npm run test
+          npm run contrast
+
+  test:
+    name: cargo test (with OCR)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned, checksummed sherpa-onnx static archive for the transcribe crate (no DLLs).
+      - uses: ./.github/actions/sherpa-onnx-archive
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Bumped when the C/C++ build settings change (cached llama.cpp builds keep old ones).
+          prefix-key: v3-baseline-x64
+          cache-on-failure: true
+      - name: Install the English OCR language (Windows.Media.Ocr)
+        shell: pwsh
+        run: |
+          $name = "Language.OCR~~~en-US~0.0.1.0"
+          $cap = Get-WindowsCapability -Online -Name $name
+          "before: $($cap.State)"
+          if ($cap.State -ne "Installed") { Add-WindowsCapability -Online -Name $name | Out-Null }
+          "after: $((Get-WindowsCapability -Online -Name $name).State)"
+      - name: cargo test
+        env:
+          # The OCR smoke test fails (instead of skipping) when no OCR language is installed.
+          EV_REQUIRE_OCR: "1"
+        run: cargo test --workspace --all-features --no-fail-fast
+
+  package:
+    name: installer and smoke tests
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      # Tiny Apache-2.0 model for the worker smoke test (ungated, pinned revision and SHA-256).
+      SMOKE_MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_0.gguf
+      SMOKE_MODEL_SHA256: 7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned, checksummed sherpa-onnx static archive for the transcribe crate (no DLLs).
+      - uses: ./.github/actions/sherpa-onnx-archive
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/desktop/ui/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Bumped when the C/C++ build settings change (cached llama.cpp builds keep old ones).
+          prefix-key: v3-baseline-x64
+          cache-on-failure: true
+
+      - name: Build the installer (NSIS)
+        working-directory: apps/desktop
+        run: |
+          npm ci --prefix ui
+          npm ci
+          npx tauri build --bundles nsis
+
+      - name: The app needs no Visual C++ runtime DLLs (fresh PCs do not have them)
+        shell: pwsh
+        run: |
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find "VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $deps = & $dumpbin /nologo /dependents target/release/evidence-vault.exe
+          $deps
+          $bad = $deps | Select-String -Pattern 'VCRUNTIME|MSVCP'
+          if ($bad) { throw "evidence-vault.exe needs the Visual C++ runtime DLLs: $bad" }
+
+      - name: Build the transcription speed check (for the bench job)
+        run: cargo build --release -p transcribe --example transcribe_bench
+
+      - name: Upload the binaries for the bench job
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-binaries
+          path: |
+            target/release/evidence-vault.exe
+            target/release/examples/transcribe_bench.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-vault-windows-installer
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      - name: Cache the smoke-test model
+        uses: actions/cache@v4
+        with:
+          path: smoke-model
+          key: smoke-model-${{ env.SMOKE_MODEL_SHA256 }}
+
+      - name: Download the smoke-test model
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force smoke-model | Out-Null
+          $file = "smoke-model/model.gguf"
+          if (-not (Test-Path $file)) { curl.exe -L --fail -o $file $env:SMOKE_MODEL_URL }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:SMOKE_MODEL_SHA256) { throw "model SHA-256 $hash does not match" }
+          "model ok: $((Get-Item $file).Length) bytes"
+
+      - name: Worker smoke test (built evidence-vault.exe)
+        run: python .github/scripts/worker_smoke.py target/release/evidence-vault.exe smoke-model/model.gguf
+
+      - name: Install silently, start the app, and run the worker from the installed copy
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem target/release/bundle/nsis/*.exe | Select-Object -First 1
+          "installer: $($installer.Name) $([math]::Round($installer.Length / 1MB, 1)) MB"
+          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          $dir = Join-Path $env:LOCALAPPDATA "Evidence Vault"
+          Get-ChildItem $dir | Format-Table Name, Length
+          $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notmatch "^uninstall" } | Select-Object -First 1
+          if (-not $exe) { throw "no app .exe in $dir" }
+          "installed app: $($exe.FullName)"
+          # The app must start and stay up (window, webview) for 20 seconds.
+          $app = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "the app exited early with code $($app.ExitCode)" }
+          "app is running (pid $($app.Id))"
+          # What she sees first: the whole screen, saved for the first-window-screenshot artifact.
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            "screen: $($bounds.Width)x$($bounds.Height)"
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save((Join-Path $PWD "screenshots/first-window.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+          } catch {
+            Write-Warning "screen capture failed: $_"
+          }
+          Stop-Process -Id $app.Id -Force
+          python .github/scripts/worker_smoke.py $exe.FullName smoke-model/model.gguf
+          if ($LASTEXITCODE -ne 0) { throw "worker smoke test failed on the installed copy" }
+
+      - name: Upload the first-window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-window-screenshot
+          path: screenshots/*.png
+          if-no-files-found: warn
+
+  bench:
+    # Speed on a CPU-only Windows runner (2 vCPU for this private repo) with the real models,
+    # for the overnight estimate (docs/OVERNIGHT.md section 8). The app's own first-use speed
+    # test replaces these numbers on her computer. Its defaults are these x1.5 on a runner with
+    # 4 or more threads (slowed to her 15 W chip), x1.0 on a smaller one. Results: the job
+    # summary and the bench-results artifact (bench.json).
+    name: overnight speed benchmark (CPU only)
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-binaries
+          path: bench-bin
+      - name: Download the pinned models (assistant 5.2 GB, speech 0.7 GB; SHA-256 checked)
+        # Not cached: the 5.2 GB assistant model would push the Rust build caches out.
+        run: python .github/scripts/bench.py fetch bench-models
+      - name: Make a fictional 60-second voice note (Windows text to speech)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voices = $tts.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }
+          "voices: $($voices -join ', ')"
+          if (-not $voices) { throw "no text-to-speech voice on this runner" }
+          $note = @(
+            "Hi Alex, it's me. I'm calling about the pickup on Friday.",
+            "Sam has a spelling test on Monday, so the homework folder needs to come back in the blue backpack.",
+            "Riley's inhaler is in the front pocket. Please keep it with her at soccer practice, the coach knows about it.",
+            "If you're running late again, text me before six, not after, so I can tell the kids.",
+            "Last week they waited by the school gate for forty minutes and Sam was upset.",
+            "Jordan said she could help with the Saturday drop off if you need it.",
+            "Also the dentist moved Riley's appointment to the fourteenth at three thirty.",
+            "Can you take her? I can't leave work that afternoon.",
+            "Let me know by tomorrow night. Thanks."
+          ) -join " "
+          $wav = Join-Path $PWD "voice-note.wav"
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $text = $note
+          for ($i = 0; $i -lt 4; $i++) {
+            $tts.SetOutputToWaveFile($wav, $fmt)
+            $tts.Rate = -1
+            $tts.Speak($text)
+            $tts.SetOutputToNull()
+            $seconds = ((Get-Item $wav).Length - 44) / 32000
+            "voice note: $([math]::Round($seconds, 1)) s"
+            if ($seconds -ge 58) { break }
+            $text = "$text $note"
+          }
+          $tts.Dispose()
+      - name: Run the benchmark
+        run: python .github/scripts/bench.py run bench-bin/evidence-vault.exe bench-bin/examples/transcribe_bench.exe bench-models voice-note.wav bench.json
+      - name: Upload bench.json
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench.json
+          if-no-files-found: error

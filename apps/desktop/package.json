@@ -1,0 +1,17 @@
+{
+  "name": "evidence-vault-desktop",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Tauri 2 shell for the iOS Evidence Vault desktop app. The front end is in ui/, the Rust backend in src-tauri/.",
+  "scripts": {
+    "ui:install": "npm --prefix ui install",
+    "ui:build": "npm --prefix ui run build",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:debug": "tauri build --debug --bundles app"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

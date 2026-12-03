@@ -1,0 +1,95 @@
+[package]
+name = "ingest-docs"
+description = "Reads PDFs, emails, images (with OCR), text, CSV and DOCX into documents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Fictional sample files (text PDF, scanned PDF, image with known words, .eml, 3-message .mbox,
+# .docx, .csv, .txt, .md) for this and other crates' tests and for UI demos.
+testkit = []
+
+[dependencies]
+vault-core.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+hex.workspace = true
+walkdir = "2.5"
+regex = "1"
+pdf-extract = "0.12"
+lopdf = { version = "0.42", default-features = false }
+mail-parser = { version = "1.0", features = ["full_encoding"] }
+kamadak-exif = "0.6"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.38"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSError",
+    "NSString",
+    "NSObject",
+    "NSValue",
+    "NSAutoreleasePool",
+    "NSEnumerator",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFBase",
+    "CFData",
+    "CFCGTypes",
+    "CFString",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGBitmapContext",
+    "CGColorSpace",
+    "CGContext",
+    "CGDataProvider",
+    "CGImage",
+    "CGPDFDocument",
+    "CGPDFPage",
+    "CGPDFDictionary",
+    "CGPDFString",
+    "CGAffineTransform",
+] }
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-graphics",
+    "objc2-core-foundation",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNRecognizeTextRequest",
+    "VNObservation",
+    "VNTypes",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Data_Pdf",
+    "Win32_System_Com",
+    "Win32_System_WinRT",
+] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+ingest-docs = { path = ".", features = ["testkit"] }

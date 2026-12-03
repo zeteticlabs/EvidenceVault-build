@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notes-for"
+description = "Enables the notes_for command without any pre-configured scope."
+commands.allow = ["notes_for"]
+
+[[permission]]
+identifier = "deny-notes-for"
+description = "Denies the notes_for command without any pre-configured scope."
+commands.deny = ["notes_for"]

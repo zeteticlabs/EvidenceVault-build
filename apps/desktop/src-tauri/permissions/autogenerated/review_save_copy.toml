@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-save-copy"
+description = "Enables the review_save_copy command without any pre-configured scope."
+commands.allow = ["review_save_copy"]
+
+[[permission]]
+identifier = "deny-review-save-copy"
+description = "Denies the review_save_copy command without any pre-configured scope."
+commands.deny = ["review_save_copy"]

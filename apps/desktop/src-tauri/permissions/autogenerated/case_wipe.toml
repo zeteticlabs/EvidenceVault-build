@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-case-wipe"
+description = "Enables the case_wipe command without any pre-configured scope."
+commands.allow = ["case_wipe"]
+
+[[permission]]
+identifier = "deny-case-wipe"
+description = "Denies the case_wipe command without any pre-configured scope."
+commands.deny = ["case_wipe"]

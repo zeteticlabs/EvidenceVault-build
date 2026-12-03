@@ -1,0 +1,31 @@
+name: sherpa-onnx archive (pinned)
+description: >
+  Downloads the prebuilt sherpa-onnx static Windows archive named in
+  crates/transcribe/sherpa-onnx-archives.sha256, checks its SHA-256 and sets
+  SHERPA_ONNX_ARCHIVE_DIR, so sherpa-onnx-sys never fetches an unchecked archive itself.
+  The archive is the /MT (static C runtime) build: onnxruntime and sherpa-onnx are linked
+  into the .exe, no DLLs ship beside it.
+runs:
+  using: composite
+  steps:
+    - name: Cache the sherpa-onnx archive
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/sherpa-onnx-archives
+        key: sherpa-onnx-${{ hashFiles('crates/transcribe/sherpa-onnx-archives.sha256') }}
+    - name: Fetch and check the sherpa-onnx archive
+      shell: pwsh
+      run: |
+        $dir = Join-Path $env:RUNNER_TEMP "sherpa-onnx-archives"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $line = Get-Content crates/transcribe/sherpa-onnx-archives.sha256 | Where-Object { $_ -match "win-x64-static-MT-Release-lib" } | Select-Object -First 1
+        if (-not $line) { throw "no win-x64 static archive listed in sherpa-onnx-archives.sha256" }
+        $expected, $name = $line -split "\s+", 2
+        if ($name -notmatch "^sherpa-onnx-(v[0-9.]+)-") { throw "cannot read the version from $name" }
+        $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/$($Matches[1])/$name"
+        $file = Join-Path $dir $name
+        if (-not (Test-Path $file)) { curl.exe -L --fail --retry 3 -o $file $url }
+        $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne $expected) { Remove-Item $file; throw "sherpa-onnx archive SHA-256 $hash does not match $expected" }
+        "sherpa-onnx archive ok: $name $([math]::Round((Get-Item $file).Length / 1MB, 1)) MB"
+        "SHERPA_ONNX_ARCHIVE_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

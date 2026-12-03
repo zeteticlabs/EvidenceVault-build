@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-patterns-metrics"
+description = "Enables the patterns_metrics command without any pre-configured scope."
+commands.allow = ["patterns_metrics"]
+
+[[permission]]
+identifier = "deny-patterns-metrics"
+description = "Denies the patterns_metrics command without any pre-configured scope."
+commands.deny = ["patterns_metrics"]

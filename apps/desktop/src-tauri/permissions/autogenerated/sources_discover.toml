@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sources-discover"
+description = "Enables the sources_discover command without any pre-configured scope."
+commands.allow = ["sources_discover"]
+
+[[permission]]
+identifier = "deny-sources-discover"
+description = "Denies the sources_discover command without any pre-configured scope."
+commands.deny = ["sources_discover"]

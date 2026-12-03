@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-power-status"
+description = "Enables the power_status command without any pre-configured scope."
+commands.allow = ["power_status"]
+
+[[permission]]
+identifier = "deny-power-status"
+description = "Denies the power_status command without any pre-configured scope."
+commands.deny = ["power_status"]

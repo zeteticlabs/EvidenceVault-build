@@ -1,0 +1,17 @@
+Noto Emoji (monochrome), version 3.002, family name "Noto Emoji", variable weight axis 300-700.
+Copyright 2013 Google LLC. Licensed under the SIL Open Font License 1.1 (see OFL.txt here).
+
+File:    NotoEmoji[wght].ttf (unmodified)
+SHA-256: de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551
+From:    https://github.com/google/fonts/blob/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf
+         (the Google Fonts release; upstream project googlefonts/emoji-bw)
+License: https://github.com/google/fonts/blob/main/ofl/notoemoji/OFL.txt
+Fetched: 2026-12-02
+
+The googlefonts/noto-emoji repository no longer carries a monochrome TTF: its old
+fonts/NotoEmoji-Regular.ttf (v1.05, 2015) was removed in 2022 as outdated
+(commit 1442f6acc8463c428c8b38fc558e87c28d8efa5b), so the current Google Fonts release is used.
+
+The export engine embeds these bytes (include_bytes!) so emoji in message text render as
+glyphs instead of empty boxes. The OFL allows bundling the font with software; the font is not
+sold by itself and keeps its name.

@@ -1,0 +1,9 @@
+/target
+/target-*
+*.evault/
+.DS_Store
+/scratch
+target-*/
+node_modules/
+dist-release/
+.claude/

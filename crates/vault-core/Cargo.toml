@@ -1,0 +1,32 @@
+[package]
+name = "vault-core"
+description = "Shared data model, encrypted case vault and chain-of-custody records"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+# SQLCipher (with its own OpenSSL build) for the encrypted vault.db; FTS5 is part of the bundled build.
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+hkdf = "0.12"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+getrandom = "0.4"
+secrecy.workspace = true
+zeroize.workspace = true
+uuid.workspace = true
+
+[features]
+# Exposes `vault_core::testkit` (fictional sample extraction, cheap KDF) for other crates' tests.
+testkit = []
+
+[dev-dependencies]
+tempfile.workspace = true

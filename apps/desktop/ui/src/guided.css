@@ -1,0 +1,1297 @@
+/*
+ * The guided path, the shared JobCard, folds and menus, the morning review and Patterns
+ * (docs/OVERNIGHT.md, docs/GUIDED-FLOW.md). Loaded after styles.css.
+ *
+ * Motion (GUIDED-FLOW section 8): buttons answer on press; panels, folds and menus move on a
+ * critically damped spring (no overshoot) and leave the way they came; with reduced motion
+ * they cross-fade instead. Only colour variables that the contrast check covers are used.
+ */
+
+:root {
+  /* Critically damped spring, response 0.32 s, sampled for linear() (no bounce). */
+  --spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring-ms: 500ms;
+  --leave: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.064, 0.198, 0.347, 0.487, 0.606, 0.703, 0.78, 0.838, 0.882, 0.915, 0.939, 0.956, 0.969, 0.978, 0.985, 0.989, 0.992, 0.995, 0.996, 0.997, 0.998, 0.999, 0.999, 1);
+  }
+}
+
+/* ---------- Instant press feedback ---------- */
+
+.btn,
+.nav-item,
+.src-chip,
+.tag-btn,
+.option,
+.seg-btn,
+.menu-item,
+.fold-button {
+  transition:
+    background-color 120ms ease,
+    transform 260ms var(--spring);
+}
+
+.btn:active:not(:disabled),
+.nav-item:active,
+.src-chip:active,
+.tag-btn:active:not(:disabled),
+.option:active,
+.seg-btn:active,
+.menu-item:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: 0ms;
+}
+
+/* ---------- Sidebar: the numbered path ---------- */
+
+.sidebar {
+  overflow-y: auto;
+}
+
+.nav-home {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nav-heading {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink3);
+  padding: 12px 10px 4px;
+  margin: 0;
+}
+
+.nav-path {
+  counter-reset: none;
+}
+
+.nav-step {
+  align-items: flex-start;
+}
+
+.nav-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink3);
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink2);
+  margin-top: -1px;
+}
+
+.nav-step[data-state="done"] .nav-mark {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.nav-step[data-state="next"] .nav-mark {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.nav-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.nav-label {
+  overflow-wrap: anywhere;
+}
+
+.nav-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink3);
+  margin-top: 2px;
+}
+
+.nav-here {
+  color: var(--accent);
+}
+
+.nav-step[aria-current="step"] {
+  background: var(--accent-wash);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.nav-tools {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- Cards ---------- */
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.card-title {
+  font-size: 17px;
+}
+
+.card-status {
+  border-left: 4px solid var(--accent);
+}
+
+.home-next {
+  margin-top: 4px;
+}
+
+.home-next-note {
+  margin-top: 8px;
+}
+
+.msg-info {
+  border-left-color: var(--accent);
+}
+
+.plain-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.check-indent {
+  margin-left: 28px;
+}
+
+.row-center {
+  justify-content: center;
+}
+
+.dialog-actions {
+  margin-top: 4px;
+}
+
+.field-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+
+.field-inline select {
+  width: auto;
+}
+
+/* ---------- JobCard ---------- */
+
+.jobcard {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.jobcard + .jobcard {
+  margin-top: 16px;
+}
+
+.jc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jc-title {
+  font-size: 19px;
+}
+
+h1.jc-title {
+  font-size: 26px;
+}
+
+.jc-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.jc-tag-done {
+  color: var(--positive);
+}
+
+.jc-tag-paused {
+  color: var(--caution);
+}
+
+.jc-tag-failed {
+  color: var(--critical);
+}
+
+.jc-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: jc-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes jc-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.jc-phase {
+  animation: jc-in var(--spring-ms) var(--spring) both;
+}
+
+@keyframes jc-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.jc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 28px;
+}
+
+.jc-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jc-q {
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.jc-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.jc-duration {
+  font-family: var(--font-heading);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.jc-needs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.jc-need {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.jc-box {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 4px;
+  border: 1.5px solid var(--control);
+  display: inline-grid;
+  place-items: center;
+}
+
+.jc-need-ok .jc-box {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.jc-need-not_yet .jc-box {
+  border-color: var(--caution);
+}
+
+/* A reminder the app cannot check: a dot, so it never looks like a box she has to tick. */
+.jc-need-unknown .jc-box {
+  border: 0;
+}
+
+.jc-need-unknown .jc-box::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink2);
+}
+
+/* "btn btn-link": a link-looking button inside a line of text (.btn comes later in styles.css). */
+.btn.btn-link {
+  min-height: 0;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  vertical-align: baseline;
+}
+
+.btn.btn-link:hover {
+  background: none;
+  text-decoration-thickness: 2px;
+}
+
+.btn.btn-link:active:not(:disabled) {
+  transform: none;
+  opacity: 0.7;
+}
+
+.nav-text .nav-busy {
+  margin-left: 0;
+  margin-top: 2px;
+  font-size: 11.5px;
+}
+
+.jc-hint {
+  display: block;
+  font-size: 13px;
+  color: var(--caution);
+}
+
+.jc-hint-quiet {
+  color: var(--ink3);
+}
+
+.jc-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* "Remember: plugged in · lid open · ..." and "Not enough free space": full width above the button. */
+.jc-remember,
+.jc-blocked {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink2);
+}
+
+.jc-blocked {
+  color: var(--caution);
+  font-weight: 600;
+}
+
+.jc-range {
+  margin: 2px 0 0;
+  color: var(--ink2);
+}
+
+.jc-plan {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 4px;
+}
+
+.jc-activity {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.jc-progress {
+  height: 10px;
+  border-radius: 5px;
+}
+
+.jc-progress > span {
+  transition: width 700ms var(--spring);
+}
+
+.jc-progress[data-paused] > span {
+  background: var(--ink3);
+}
+
+.jc-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.jc-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.jc-step-mark {
+  flex: none;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1.5px solid var(--control);
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink3);
+}
+
+.jc-step-done .jc-step-mark {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.jc-step-now .jc-step-mark {
+  border-color: var(--accent);
+}
+
+.jc-step-now .jc-step-mark::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.jc-step-skipped .jc-step-mark {
+  border-style: dashed;
+}
+
+.jc-step-failed .jc-step-mark {
+  border-color: var(--critical);
+  color: var(--critical);
+}
+
+.jc-step-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.jc-step-label {
+  color: var(--ink);
+}
+
+.jc-step-now .jc-step-label {
+  font-weight: 600;
+}
+
+.jc-step-later .jc-step-label,
+.jc-step-skipped .jc-step-label {
+  color: var(--ink2);
+}
+
+.jc-step-note {
+  font-size: 13px;
+  color: var(--ink3);
+}
+
+.jc-steps-plan {
+  padding-top: 4px;
+}
+
+.jc-meanwhile {
+  background: var(--surface2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 4px;
+}
+
+.jc-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.jc-changes li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.jc-check {
+  flex: none;
+  color: var(--positive);
+  margin-top: 3px;
+}
+
+.jc-needs-you {
+  border-left: 3px solid var(--caution);
+  padding-left: 12px;
+}
+
+.jc-needs-you-item {
+  text-align: left;
+  white-space: normal;
+}
+
+.jc-notice .fold-button,
+.jc-stages-fold .fold-button {
+  font-size: 15px;
+  padding: 10px 4px;
+}
+
+/* ---------- Folds ---------- */
+
+.fold {
+  border-top: 1px solid var(--line);
+}
+
+.fold-heading {
+  margin: 0;
+  font-size: inherit;
+}
+
+.fold-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font: inherit;
+  font-family: var(--font-heading);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 14px 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fold-button:hover {
+  background: var(--surface2);
+}
+
+.fold-chevron {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--ink2);
+  border-bottom: 2px solid var(--ink2);
+  transform: rotate(-45deg);
+  transition: transform 320ms var(--spring);
+  margin: 0 4px 0 2px;
+}
+
+.fold-button[aria-expanded="true"] .fold-chevron {
+  transform: rotate(45deg);
+}
+
+.fold-title {
+  min-width: 0;
+}
+
+.fold-aside {
+  margin-left: auto;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink3);
+  text-align: right;
+}
+
+.fold-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--spring-ms) var(--spring),
+    opacity 220ms ease;
+}
+
+.fold-body[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.fold-inner {
+  overflow: hidden;
+  min-height: 0;
+  /* The containing block for screen-reader-only text inside, so a closed fold clips it too
+     (otherwise it stretched the morning review's scroll by a page or more). */
+  position: relative;
+  contain: paint;
+}
+
+.fold-content {
+  padding: 2px 6px 20px;
+}
+
+.details-fold summary {
+  cursor: pointer;
+  color: var(--ink2);
+  font-size: 14px;
+}
+
+.details-body {
+  margin-top: 8px;
+}
+
+/* ---------- More options ---------- */
+
+.more {
+  position: relative;
+  display: inline-block;
+}
+
+.more-caret {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 8px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 240px;
+  max-width: min(360px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+  transform-origin: top left;
+  animation: menu-in 280ms var(--spring) both;
+}
+
+.menu-end {
+  left: auto;
+  right: 0;
+  transform-origin: top right;
+}
+
+.menu[data-state="leaving"] {
+  animation: menu-out 180ms var(--leave) both;
+  pointer-events: none;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes menu-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  white-space: normal;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface2);
+}
+
+.menu-item:disabled {
+  color: var(--ink3);
+  cursor: default;
+}
+
+/* ---------- Morning review ---------- */
+
+.review-notice {
+  font-size: 12.5px;
+  color: var(--ink3);
+  margin: 0 0 16px;
+}
+
+.safety-box + .review-notice {
+  margin-top: 16px;
+}
+
+.review-summary {
+  gap: 12px;
+}
+
+.review-headline {
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.review-found {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink2);
+  display: grid;
+  gap: 4px;
+}
+
+.review-partial {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.review-look {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.review-look-title {
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--ink3);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.review-look-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.review-look-btn {
+  text-align: left;
+}
+
+.review-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.review-sections {
+  border-bottom: 1px solid var(--line);
+}
+
+.review-next-hint {
+  margin: 0;
+  color: var(--ink2);
+}
+
+/* The one next step at the end of the review (GUIDED-FLOW section 5). */
+.review-next {
+  margin-top: 24px;
+  display: grid;
+  gap: 8px;
+}
+
+.review-next p {
+  margin: 0;
+  color: var(--ink2);
+}
+
+.review-next-title {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.review-item {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.review-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.review-item-title {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+.review-item .answer-main h4 {
+  font-size: 14px;
+  margin: 8px 0 2px;
+}
+
+.src-chips {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.src-chip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.src-chip-wide {
+  font-weight: 500;
+  padding: 4px 9px;
+}
+
+.src-mark {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  vertical-align: super;
+  line-height: 0;
+  margin: 0 1px;
+}
+
+.month-notes {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 10px;
+}
+
+.show-more {
+  align-self: flex-start;
+}
+
+.patterns > p:first-child,
+.patterns > .safety-box + p {
+  font-size: 15.5px;
+  color: var(--ink);
+}
+
+.pattern-kinds {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.pattern-kinds dt {
+  font-weight: 600;
+}
+
+.pattern-kinds dd {
+  margin: 0;
+  color: var(--ink2);
+  font-size: 13.5px;
+}
+
+.pattern-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.pattern-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--surface);
+}
+
+.pattern-item[data-state="NotRelevant"] {
+  border-style: dashed;
+  background: var(--bg);
+}
+
+.pattern-cat {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.pattern-quote {
+  margin: 6px 0;
+  font-size: 16px;
+  color: var(--ink);
+  border-left: 3px solid var(--line);
+  padding-left: 10px;
+}
+
+.pattern-own {
+  font-size: 13.5px;
+  color: var(--ink2);
+  font-style: italic;
+  margin-top: 4px;
+}
+
+.pattern-actions {
+  margin-top: 10px;
+}
+
+.pattern-decided {
+  font-size: 13.5px;
+  color: var(--ink2);
+  margin-top: 8px;
+}
+
+.voice-list,
+.check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.voice-excerpt {
+  margin: 4px 0;
+  color: var(--ink);
+  font-size: 14.5px;
+}
+
+/* ---------- Pattern counts ---------- */
+
+.back-btn {
+  margin-left: -10px;
+  margin-bottom: 8px;
+}
+
+.counted-by {
+  margin: -12px 0 12px;
+}
+
+.late-line {
+  margin: 8px 0 14px;
+  color: var(--ink2);
+}
+
+.late-edit {
+  margin-bottom: 14px;
+}
+
+.segmented {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.segmented .seg-btn[aria-checked="true"] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.bar-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink2);
+  margin-top: 6px;
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 10px;
+  border-radius: 2px;
+  margin-left: 10px;
+}
+
+.legend-swatch:first-child {
+  margin-left: 0;
+}
+
+.legend-solid {
+  background: var(--accent-fill);
+}
+
+.legend-outline {
+  border: 1.5px solid var(--accent-fill);
+}
+
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 16px 0 24px;
+}
+
+.bar-month-title {
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--ink2);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 140px) minmax(0, 1fr) 4.5em;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  padding: 2px 0;
+}
+
+.bar-name {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-track {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--surface2);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  background: var(--accent-fill);
+  transition: width 420ms var(--spring);
+}
+
+.bar-outline {
+  height: 100%;
+  border: 1.5px solid var(--accent-fill);
+  background: var(--bg);
+  transition: width 420ms var(--spring);
+}
+
+.bar-num {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---------- Transcripts in the timeline ---------- */
+
+.transcript {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: var(--surface2);
+  border-radius: 6px;
+}
+
+.transcript-check {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.transcript-text {
+  margin: 4px 0;
+}
+
+.file-hashes {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 6px;
+}
+
+/* ---------- Small and zoomed windows (1366x768 at 200% is 683x384) ---------- */
+
+@media (max-width: 1000px) {
+  .jc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 820px) {
+  .shell {
+    grid-template-columns: 190px minmax(0, 1fr);
+  }
+  .sidebar {
+    padding: 12px 8px;
+  }
+  .page {
+    padding: 24px 18px 48px;
+  }
+  h1 {
+    font-size: 23px;
+  }
+  h1.jc-title {
+    font-size: 22px;
+  }
+  .lede {
+    font-size: 15.5px;
+  }
+  .jobcard {
+    padding: 16px;
+  }
+  /* Names go above their bar so they are never cut short. */
+  .bar-row {
+    grid-template-columns: minmax(0, 1fr) 4em;
+    row-gap: 2px;
+  }
+  .bar-name {
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
+  /* The metric choices wrap as separate pills instead of a broken strip. */
+  .segmented {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border: 0;
+    overflow: visible;
+  }
+  .segmented button,
+  .segmented button + button {
+    border: 1px solid var(--control);
+    border-radius: 7px;
+  }
+}
+
+@media (max-height: 560px) {
+  .page {
+    padding-top: 18px;
+  }
+  .page-head {
+    margin-bottom: 14px;
+    gap: 6px;
+  }
+  .sidebar-case {
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+  }
+}
+
+/* Laptop heights (1366x768, or 1920x1080 at 125%): the JobCard's buttons stay in reach while
+   the card scrolls, so "Start tonight" is never below the fold. */
+@media (max-height: 900px) {
+  .jc-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    background: var(--surface);
+    padding: 10px 0;
+    margin-bottom: -10px;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* ---------- Reduced motion: cross-fades instead of movement ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .jc-phase {
+    animation: ev-fade 160ms ease both !important;
+  }
+  .menu {
+    animation: ev-fade 120ms ease both !important;
+  }
+  .menu[data-state="leaving"] {
+    animation: ev-fade-out 120ms ease both !important;
+  }
+  .fold-body {
+    transition: opacity 160ms ease !important;
+  }
+  .btn:active:not(:disabled),
+  .nav-item:active,
+  .src-chip:active,
+  .tag-btn:active:not(:disabled),
+  .option:active,
+  .seg-btn:active,
+  .menu-item:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@keyframes ev-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ev-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

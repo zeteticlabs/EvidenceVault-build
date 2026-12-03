@@ -1,0 +1,12 @@
+# Windows builds (made on the GitHub Actions Windows runner, .github/workflows/windows.yml):
+# - crt-static: the C runtime is linked into the .exe, so a fresh Windows PC needs no Visual C++
+#   Redistributable. The vendored OpenSSL already builds with /MT; llama.cpp follows when
+#   LLAMA_STATIC_CRT=1 and CMAKE_TOOLCHAIN_FILE=.github/cmake/static-crt.cmake are set (the
+#   workflow sets both).
+# - No AVX target features here: they would apply to the whole .exe, which would then crash at
+#   launch on processors without AVX (budget Celeron and Pentium Silver laptops). Only
+#   llama.cpp's CPU code is built for AVX2/FMA/F16C/BMI2 (the workflow's GGML_* variables), and
+#   the app offers the assistant only when the processor has them
+#   (local_llm::processor_supported).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

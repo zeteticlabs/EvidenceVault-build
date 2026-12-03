@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overnight",
+  "description": "The guided path, the overnight case review, the speed check, the morning review and Patterns, and the close guard (minimise the window, or close anyway while a job runs).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-path-skip-documents",
+    "allow-overnight-plan",
+    "allow-power-status",
+    "allow-overnight-start",
+    "allow-overnight-pause",
+    "allow-overnight-status",
+    "allow-speed-test-run",
+    "allow-review-get",
+    "allow-review-decide",
+    "allow-review-save-copy",
+    "allow-patterns-metrics",
+    "allow-window-minimize",
+    "allow-app-close-anyway"
+  ]
+}

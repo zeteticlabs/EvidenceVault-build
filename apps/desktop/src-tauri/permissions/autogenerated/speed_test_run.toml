@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-speed-test-run"
+description = "Enables the speed_test_run command without any pre-configured scope."
+commands.allow = ["speed_test_run"]
+
+[[permission]]
+identifier = "deny-speed-test-run"
+description = "Denies the speed_test_run command without any pre-configured scope."
+commands.deny = ["speed_test_run"]

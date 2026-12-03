@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-path-skip-documents"
+description = "Enables the path_skip_documents command without any pre-configured scope."
+commands.allow = ["path_skip_documents"]
+
+[[permission]]
+identifier = "deny-path-skip-documents"
+description = "Denies the path_skip_documents command without any pre-configured scope."
+commands.deny = ["path_skip_documents"]

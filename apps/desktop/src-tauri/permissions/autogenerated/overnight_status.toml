@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overnight-status"
+description = "Enables the overnight_status command without any pre-configured scope."
+commands.allow = ["overnight_status"]
+
+[[permission]]
+identifier = "deny-overnight-status"
+description = "Denies the overnight_status command without any pre-configured scope."
+commands.deny = ["overnight_status"]

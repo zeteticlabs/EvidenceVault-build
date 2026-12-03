@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-note-add"
+description = "Enables the note_add command without any pre-configured scope."
+commands.allow = ["note_add"]
+
+[[permission]]
+identifier = "deny-note-add"
+description = "Denies the note_add command without any pre-configured scope."
+commands.deny = ["note_add"]

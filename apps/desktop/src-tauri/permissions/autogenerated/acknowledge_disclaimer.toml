@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-acknowledge-disclaimer"
+description = "Enables the acknowledge_disclaimer command without any pre-configured scope."
+commands.allow = ["acknowledge_disclaimer"]
+
+[[permission]]
+identifier = "deny-acknowledge-disclaimer"
+description = "Denies the acknowledge_disclaimer command without any pre-configured scope."
+commands.deny = ["acknowledge_disclaimer"]
