@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! documents = document_pages_to_read * s_per_document_page
-//! voice     = speech_load_s + voice_minutes * s_per_audio_minute            (0 when no notes)
+//! voice     = speech_load_s + (voice_minutes + recording_minutes) * s_per_audio_minute
+//!             + separate_minutes * s_per_separate_minute                      (0 when nothing to listen to)
 //! questions = 1.15 * s_per_1k_prompt_tokens + n * (2.05 * s_per_1k_prompt_tokens + 350 * s_per_generated_token)
 //! months    = 0.65 * s_per_1k_prompt_tokens + batches * (2.05 * s_per_1k_prompt_tokens + 180 * s_per_generated_token)
 //! load      = assistant_load_s                                               (0 when stages 4-5 skip)
@@ -33,6 +34,8 @@ pub const DEFAULT_SPEED: SpeedProfile = SpeedProfile {
     assistant_load_s: 3.9,
     speech_load_s: 3.45,
     threads: 4,
+    // placeholder until the CI two-voice run
+    s_per_separate_minute: 9.0,
 };
 
 /// The speed check takes about two minutes, while a thin laptop's processor still runs at its
@@ -58,7 +61,10 @@ pub const MONTH_WRITE: f64 = 180.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkLeft {
     pub document_pages: f64,
+    /// Voice notes and recordings to transcribe.
     pub voice_minutes: f64,
+    /// Recordings whose voices are to be told apart.
+    pub separate_minutes: f64,
     /// The speech model still has to be loaded.
     pub speech_load: bool,
     pub questions: f64,
@@ -76,8 +82,9 @@ impl WorkLeft {
     pub fn all(c: &OvernightCounts) -> WorkLeft {
         WorkLeft {
             document_pages: c.document_pages_to_read as f64,
-            voice_minutes: c.voice_minutes as f64,
-            speech_load: c.voice_minutes > 0,
+            voice_minutes: (c.voice_minutes + c.recording_minutes) as f64,
+            separate_minutes: c.separate_minutes as f64,
+            speech_load: c.voice_minutes + c.recording_minutes + c.separate_minutes > 0,
             questions: c.questions as f64,
             question_instructions: c.questions > 0,
             batches: c.batches as f64,
@@ -92,8 +99,10 @@ pub fn work_seconds(w: &WorkLeft, s: &SpeedProfile) -> f64 {
     let p1k = s.s_per_1k_prompt_tokens;
     let per_token = s.s_per_generated_token;
     let documents = w.document_pages * s.s_per_document_page;
-    let voice = if w.voice_minutes > 0.0 {
-        w.voice_minutes * s.s_per_audio_minute + if w.speech_load { s.speech_load_s } else { 0.0 }
+    let voice = if w.voice_minutes > 0.0 || w.separate_minutes > 0.0 {
+        w.voice_minutes * s.s_per_audio_minute
+            + w.separate_minutes * s.s_per_separate_minute
+            + if w.speech_load { s.speech_load_s } else { 0.0 }
     } else {
         0.0
     };

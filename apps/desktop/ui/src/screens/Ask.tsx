@@ -7,6 +7,8 @@ import { chatLabel } from "../lib/words.ts";
 import { ErrorBox, PageHead, radioGroupKeys, radioTabIndex, useFocusHeading } from "../components/ui.tsx";
 import { JobCard } from "../components/JobCard.tsx";
 import { useTimeLeft } from "../lib/jobSteps.ts";
+import { formatOffset } from "../lib/recordings.ts";
+import { openRecording } from "../state/recordingNav.ts";
 import { SAFETY_LINES, STARTERS, ask, clearChat, isWriting, parseAnswer, stopWriting, useChat, type Block, type Inline, type Turn } from "../state/assistant.ts";
 
 /** Download sizes in decimal GB, as download sites show them: 5154941280 → "5.2 GB". */
@@ -482,7 +484,7 @@ export function AnswerView({ answer, tz, turnId }: { answer: AssistantAnswer; tz
           type="button"
           className="src-chip"
           aria-pressed={picked === p.label}
-          aria-label={`Source ${p.label}: ${s.who}${s.when_utc ? `, ${formatDateTime(s.when_utc, tz)}` : ""}`}
+          aria-label={`Source ${p.label}: ${sourceWho(s)}${s.when_utc ? `, ${formatDateTime(s.when_utc, tz)}` : ""}`}
           aria-controls={sourceId(p.label)}
           onClick={() => pick(p.label)}
         >
@@ -517,22 +519,51 @@ export function AnswerView({ answer, tz, turnId }: { answer: AssistantAnswer; tz
         ) : (
           <ol className="src-list">
             {answer.sources.map((s: AnswerSource) => (
-              <li key={s.label} id={sourceId(s.label)} className={picked === s.label ? "src-item is-picked" : "src-item"}>
-                <div className="src-head">
-                  <span className="pill">{s.label}</span>
-                  <span className="src-who">{s.who}</span>
-                </div>
-                {s.when_utc && <div className="meta">{formatDateTime(s.when_utc, tz)}</div>}
-                <blockquote className="src-excerpt">{s.excerpt}</blockquote>
-                <button type="button" className="btn btn-link btn-sm" onClick={() => go("timeline", s.item_id)}>
-                  Open in timeline<span className="sr-only">: {s.label}</span>
-                </button>
-              </li>
+              <SourceItem
+                key={s.label}
+                s={s}
+                tz={tz}
+                id={sourceId(s.label)}
+                picked={picked === s.label}
+                onOpen={() => {
+                  if (s.kind === "recording" && s.recording_id) openRecording(go, "ask", s.recording_id, s.offset_ms ?? 0);
+                  else go("timeline", s.item_id);
+                }}
+              />
             ))}
           </ol>
         )}
       </aside>
     </div>
+  );
+}
+
+/** Who said a source's words; a recording voice she has not confirmed says so (RECORDINGS.md 5.1). */
+export function sourceWho(s: AnswerSource): string {
+  if (s.kind !== "recording" || s.speaker_confirmed !== false || /not confirmed/.test(s.who)) return s.who;
+  return `${s.who} (not confirmed)`;
+}
+
+/** One source beside an answer. A recording says so and plays from its second. */
+export function SourceItem(props: { s: AnswerSource; tz: string; id: string; picked: boolean; onOpen: () => void }) {
+  const { s, tz } = props;
+  const rec = s.kind === "recording";
+  const at = formatOffset(s.offset_ms ?? 0);
+  return (
+    <li id={props.id} className={props.picked ? "src-item is-picked" : "src-item"}>
+      <div className="src-head">
+        <span className="pill">{s.label}</span>
+        <span className="src-who">{sourceWho(s)}</span>
+      </div>
+      {rec && <div className="src-kind">Recorded conversation, {at}</div>}
+      {s.when_utc && <div className="meta">{formatDateTime(s.when_utc, tz)}</div>}
+      <blockquote className="src-excerpt">{s.excerpt}</blockquote>
+      {rec && <p className="meta src-machine">From a machine transcript of a recording.</p>}
+      <button type="button" className="btn btn-link btn-sm" onClick={props.onOpen}>
+        {rec ? `Play from ${at}` : "Open in timeline"}
+        <span className="sr-only">: {s.label}</span>
+      </button>
+    </li>
   );
 }
 

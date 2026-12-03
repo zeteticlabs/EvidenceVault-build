@@ -2,7 +2,8 @@
 // running) and saves every screen in every look to docs/screens/phase2/<look>-<screen>.png.
 // Usage: node scripts/screenshots.ts [baseUrl] [ask|whatsapp]  ("ask" takes only the Ask your records
 // shots; "whatsapp" only the Sky WhatsApp shots, sky-4g-... and sky-4h-...; "final" the guided path and
-// overnight screens at 1366x768 and 200% zoom, saved to docs/screens/final/)
+// overnight screens at 1366x768 and 200% zoom, saved to docs/screens/final/; "recordings" the
+// recorded-conversation screens, at most 8, saved to docs/screens/recordings/)
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,8 @@ import { join, resolve } from "node:path";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:5174/";
 const ONLY_FINAL = process.argv[3] === "final";
-const OUT = resolve(import.meta.dirname, `../../../../docs/screens/${ONLY_FINAL ? "final" : "phase2"}`);
+const ONLY_RECORDINGS = process.argv[3] === "recordings";
+const OUT = resolve(import.meta.dirname, `../../../../docs/screens/${ONLY_FINAL ? "final" : ONLY_RECORDINGS ? "recordings" : "phase2"}`);
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PORT = Number(process.env.CDP_PORT ?? 9333);
 const ONLY_ASK = process.argv[3] === "ask";
@@ -24,6 +26,8 @@ const chrome = spawn(
     `--remote-debugging-port=${PORT}`,
     `--user-data-dir=${mkdtempSync(join(tmpdir(), "ev-shots-"))}`,
     "--hide-scrollbars",
+    // The recordings shots play a clip so "Yes, that's you" can show (the mock's audio is silent).
+    "--autoplay-policy=no-user-gesture-required",
     "--window-size=1280,820",
     "about:blank",
   ],
@@ -208,6 +212,72 @@ if (ONLY_FINAL) {
     await scrollTo("Transcribe voice notes");
     await shot(name("13b-settings-transcribe-download"));
   }
+  ws.close();
+  chrome.kill();
+  process.exit(0);
+}
+
+if (ONLY_RECORDINGS) {
+  // docs/RECORDINGS.md section 10: step 1, the add card's after state, Who is speaking?, the
+  // recording page, Ask with a recording chip, exhibit options. Sky, 1366x768; the two densest
+  // screens again at 200% zoom.
+  const scrollTo = (text: string, block = "start") =>
+    evaluate(`(() => {
+      const el = [...document.querySelectorAll('h1, h2, h3, legend, button, p, summary, strong')].find((e) => e.textContent && e.textContent.includes(${JSON.stringify(text)}));
+      el?.scrollIntoView({ block: ${JSON.stringify(block)} });
+      return !!el;
+    })()`);
+  const size = async (w: number, h: number, scale: number) =>
+    send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: false });
+  await size(1366, 768, 1);
+
+  await open("import", "sky");
+  await waitFor("Recordings of conversations");
+  await scrollTo("Recordings of conversations", "start");
+  await evaluate(`document.getElementById("main")?.scrollBy(0, -24)`);
+  await shot("1366-01-step1-recordings");
+
+  await click("Add recording files");
+  await waitFor("Add 4 recordings");
+  await click("Add 4 recordings");
+  await waitFor("Your recordings are in", 20000);
+  await scrollTo("Your recordings are in");
+  await shot("1366-02-add-done-time-check");
+
+  await open("recording", "sky", "&focus=rec-dentist");
+  await waitFor("Who is speaking in");
+  await click("Voice 1");
+  await waitFor("Yes, that's you", 8000);
+  await shot("1366-03-who-is-speaking");
+
+  await open("recording", "sky", "&focus=rec-soccer");
+  await waitFor("What was said");
+  await shot("1366-04-recording-page");
+
+  await open("ask", "sky", "&assistant=ready");
+  await waitFor("Start with a question");
+  await click("Make a timeline of missed");
+  await waitFor("Recorded conversation,", 40000);
+  await sleep(800);
+  await evaluate(`[...document.querySelectorAll('.src-item')].find((e) => e.textContent.includes('Recorded conversation'))?.scrollIntoView({ block: 'center' })`);
+  await shot("1366-05-ask-recording-chip");
+
+  await open("exhibit", "sky");
+  await waitFor("Make an exhibit");
+  await scrollTo("Recordings", "start");
+  await shot("1366-06-exhibit-recordings");
+
+  await size(683, 384, 2);
+  await open("recording", "sky", "&focus=rec-dentist");
+  await waitFor("Who is speaking in");
+  await scrollTo("Who is speaking in");
+  await shot("200pct-03-who-is-speaking");
+
+  await open("recording", "sky", "&focus=rec-soccer@64000");
+  await waitFor("What was said");
+  await sleep(600);
+  await shot("200pct-04-recording-page");
+
   ws.close();
   chrome.kill();
   process.exit(0);

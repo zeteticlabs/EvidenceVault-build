@@ -15,15 +15,29 @@
 
 mod audio;
 mod catalog;
+mod diarize;
 mod download;
 mod engine;
+pub mod speakers;
 
 pub use audio::{
-    Audio, AudioInput, MAX_DURATION_SECS, SAMPLE_RATE, decode, decode_bytes, decode_file,
+    Audio, AudioCodec, AudioInput, MAX_DURATION_SECS, SAMPLE_RATE, decode, decode_bytes,
+    decode_file, decode_window, decode_window_reader, probe_codec, wav_bytes,
 };
-pub use catalog::{CATALOG, ModelFile, ModelSpec, PARAKEET_V3_INT8, find_model};
-pub use download::{download_file, download_model, import_model, model_dir, model_present};
+pub use catalog::{
+    CATALOG, ModelFile, ModelSpec, PARAKEET_V3_INT8, SPEAKER_MODELS, SpeakerModelSpec, find_model,
+};
+pub use diarize::{
+    CLUSTER_THRESHOLD, Diarization, Diarizer, MERGE_COSINE, MIN_DURATION_OFF, MIN_DURATION_ON,
+    diarization_config,
+};
+pub use download::{
+    download_file, download_model, download_speaker_models, folder_has_speaker_models,
+    import_model, import_speaker_models, model_dir, model_present, speaker_models_dir,
+    speaker_models_present,
+};
 pub use engine::{TranscribeTask, Transcriber, engine_name};
+pub use speakers::Word;
 pub use vault_core::{Transcript, TranscriptSegment};
 
 /// Everything that can go wrong in this crate. `code()` gives a stable short code for the UI.

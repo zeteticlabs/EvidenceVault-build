@@ -79,6 +79,71 @@ pub const PARAKEET_V3_INT8: ModelSpec = ModelSpec {
     made_by: "Parakeet v3",
 };
 
+/// The files that tell voices apart (speaker separation): pyannote segmentation 3.0 and the
+/// 3D-Speaker CAM++ voice model, both as sherpa-onnx ONNX exports, pinned to fixed Hugging
+/// Face revisions. They download with the speech files, under the same opt-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpeakerModelSpec {
+    pub id: &'static str,
+    /// Folder (under the models folder) the files live in.
+    pub dir_name: &'static str,
+    pub segmentation: ModelFile,
+    /// The segmentation model's MIT notice, shipped beside it.
+    pub segmentation_license: ModelFile,
+    pub embedding: ModelFile,
+    pub segmentation_id: &'static str,
+    pub embedding_id: &'static str,
+    /// Shown in Settings next to Parakeet's, and in custody records.
+    pub attribution: &'static str,
+}
+
+impl SpeakerModelSpec {
+    /// All three files.
+    pub fn files(&self) -> [&ModelFile; 3] {
+        [
+            &self.segmentation,
+            &self.segmentation_license,
+            &self.embedding,
+        ]
+    }
+
+    /// Bytes to download (35,590,953).
+    pub fn total_size(&self) -> u64 {
+        self.files().iter().map(|f| f.size).sum()
+    }
+}
+
+/// Speaker separation files (docs/RECORDINGS.md 4.1). Sizes and SHA-256 were taken from the
+/// downloaded files; they equal the k2-fsa/sherpa-onnx GitHub release assets
+/// (`speaker-segmentation-models`, `speaker-recongition-models`).
+pub const SPEAKER_MODELS: SpeakerModelSpec = SpeakerModelSpec {
+    id: "speakers-v1",
+    dir_name: "speakers-v1",
+    segmentation: ModelFile {
+        file_name: "segmentation.onnx",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+        size: 5_992_913,
+        sha256: "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+    },
+    segmentation_license: ModelFile {
+        file_name: "segmentation-LICENSE.txt",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/LICENSE",
+        size: 1_061,
+        sha256: "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba",
+    },
+    embedding: ModelFile {
+        file_name: "campplus.onnx",
+        url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+        size: 29_596_979,
+        sha256: "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+    },
+    segmentation_id: "pyannote-segmentation-3.0",
+    embedding_id: "3dspeaker-campplus-en-voxceleb-16k",
+    attribution: "Speaker separation: pyannote segmentation 3.0 (MIT, Copyright (c) 2022 CNRS) \
+                  and 3D-Speaker CAM++ VoxCeleb (Apache-2.0, Alibaba 3D-Speaker), ONNX exports \
+                  by the sherpa-onnx project (k2-fsa). Run with sherpa-onnx (Apache-2.0).",
+};
+
 /// Every model this crate can run.
 pub const CATALOG: &[ModelSpec] = &[PARAKEET_V3_INT8];
 
@@ -106,5 +171,20 @@ mod tests {
         }
         assert_eq!(PARAKEET_V3_INT8.total_size(), 670_576_784);
         assert!(find_model("nope").is_none());
+    }
+
+    #[test]
+    fn speaker_files_are_pinned() {
+        for f in SPEAKER_MODELS.files() {
+            assert_eq!(f.sha256.len(), 64);
+            assert!(f.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(f.url.starts_with("https://huggingface.co/"));
+            // A fixed revision, never `main`.
+            assert!(f.url.contains("/resolve/") && !f.url.contains("/resolve/main/"));
+            assert!(f.size > 0);
+        }
+        assert_eq!(SPEAKER_MODELS.total_size(), 35_590_953);
+        assert!(SPEAKER_MODELS.attribution.contains("MIT"));
+        assert!(SPEAKER_MODELS.attribution.contains("Apache-2.0"));
     }
 }

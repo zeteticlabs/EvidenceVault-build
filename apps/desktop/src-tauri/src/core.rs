@@ -122,6 +122,10 @@ pub(crate) enum JobKind {
     Export,
     Ask,
     Transcribe,
+    /// `recordings_add`.
+    RecordingsAdd,
+    /// `recordings_listen`.
+    RecordingsListen,
 }
 
 struct JobEntry {
@@ -556,6 +560,7 @@ impl Core {
                 &ImportDone {
                     job,
                     summary: None,
+                    recordings: None,
                     error: Some(err),
                 },
             ),
@@ -590,6 +595,28 @@ impl Core {
                 &crate::transcription::TranscribeDone {
                     job,
                     transcribed: 0,
+                    failed: Vec::new(),
+                    error: Some(err),
+                },
+            ),
+            JobKind::RecordingsAdd => self.emit(
+                "recordings-add-done",
+                &crate::recordings::RecordingsAddDone {
+                    job,
+                    added: Vec::new(),
+                    already_present: 0,
+                    skipped: Vec::new(),
+                    needs_time_check: 0,
+                    error: Some(err),
+                },
+            ),
+            JobKind::RecordingsListen => self.emit(
+                "recordings-listen-done",
+                &crate::recordings::RecordingsListenDone {
+                    job,
+                    listened: 0,
+                    separated: 0,
+                    awaiting_names: 0,
                     failed: Vec::new(),
                     error: Some(err),
                 },
@@ -653,6 +680,14 @@ impl Core {
                 "The app is still listening to voice notes. If you close it now, that stops; \
                  the ones it finished are kept. Keep it running?",
             ),
+            JobKind::RecordingsAdd => Some(
+                "The app is still copying your recordings. If you close it now, that stops and \
+                 none of this batch is kept. Keep it running?",
+            ),
+            JobKind::RecordingsListen => Some(
+                "The app is still listening to your recordings. If you close it now, that \
+                 stops; the ones it finished are kept. Keep it running?",
+            ),
             JobKind::Overnight | JobKind::SpeedTest | JobKind::Ask => None,
         };
         if let Some(w) = kinds.into_iter().find_map(words) {
@@ -685,6 +720,8 @@ fn busy_for(jobs: &HashMap<String, JobEntry>, kind: JobKind) -> Option<ApiError>
             JobKind::Export => "An exhibit is still being made. Wait for it to finish.",
             JobKind::Ask => "The assistant is still answering. Wait for it, or press Stop.",
             JobKind::Transcribe => "Voice notes are still being listened to.",
+            JobKind::RecordingsAdd => "Recordings are still being copied.",
+            JobKind::RecordingsListen => "Recordings are still being listened to.",
         },
     ))
 }
@@ -702,8 +739,12 @@ fn one_heavy_job(new: JobKind, running: JobKind) -> bool {
                 | JobKind::Ask
                 | JobKind::SpeedTest
                 | JobKind::Transcribe
+                | JobKind::RecordingsAdd
+                | JobKind::RecordingsListen
         ),
         JobKind::SpeedTest => matches!(b, JobKind::Ask),
+        // Two speech runs at once would load the speech files twice.
+        JobKind::Transcribe => matches!(b, JobKind::RecordingsListen),
         _ => false,
     };
     heavy_pair(new, running) || heavy_pair(running, new)

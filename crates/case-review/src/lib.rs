@@ -28,8 +28,8 @@ pub mod types;
 
 pub use assemble::{AI_NOTICE, AssembleInput, MonthInput, assemble, count, month_label};
 pub use batch::{
-    Batch, BatchItem, CaseText, DocItem, ItemKind, MonthPlan, batch_count, plan_months,
-    render_items,
+    Batch, BatchItem, CaseText, DocItem, ItemKind, MonthPlan, RecordingText, RecordingTurnText,
+    batch_count, clock, plan_months, render_items,
 };
 pub use categories::{
     OWN_KEEP_TAG, PATTERN_CATEGORIES, PATTERN_TAGS, PatternCategoryInfo, categories,

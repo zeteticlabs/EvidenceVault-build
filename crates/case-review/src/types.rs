@@ -286,6 +286,29 @@ pub struct ReviewVoiceNotes {
     pub notice: String,
 }
 
+/// A recording named in the morning review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingRef {
+    pub id: String,
+    pub title: String,
+    pub shown_utc: Option<DateTime<Utc>>,
+    pub duration_ms: Option<u64>,
+}
+
+/// The "Recorded conversations" section of the morning review.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewRecordings {
+    /// Recordings with a transcript.
+    pub listened: u64,
+    /// Listened to, with a voice she has not answered "Who is speaking?" for (cards first).
+    pub awaiting_names: Vec<RecordingRef>,
+    /// Could not be listened to in this run.
+    pub failed: Vec<RecordingRef>,
+    /// No recorded time: left out of the months.
+    #[serde(default)]
+    pub no_date: Vec<RecordingRef>,
+}
+
 /// What a "Things to check" item is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckKind {
@@ -322,6 +345,9 @@ pub struct MorningReview {
     pub months: Vec<ReviewMonth>,
     pub patterns: ReviewPatterns,
     pub voice_notes: ReviewVoiceNotes,
+    /// Reviews saved before recordings read as empty.
+    #[serde(default)]
+    pub recordings: ReviewRecordings,
     pub checks: Vec<ReviewCheck>,
     pub ai_notice: String,
     pub left_out_note: Option<String>,
@@ -356,6 +382,14 @@ pub struct SpeedProfile {
     pub assistant_load_s: f64,
     pub speech_load_s: f64,
     pub threads: u32,
+    /// Telling the voices apart, per minute of recording (profiles saved before recordings
+    /// read the default).
+    #[serde(default = "default_s_per_separate_minute")]
+    pub s_per_separate_minute: f64,
+}
+
+fn default_s_per_separate_minute() -> f64 {
+    crate::estimate::DEFAULT_SPEED.s_per_separate_minute
 }
 
 /// What a run has to do (section 6.1).
@@ -373,4 +407,21 @@ pub struct OvernightCounts {
     pub document_pages_to_read: u64,
     /// 8, or 0 when the AI helper is unavailable.
     pub questions: u64,
+    /// All recordings in the case.
+    #[serde(default)]
+    pub recordings: u64,
+    /// Recordings to listen to (no transcript, or voices still to tell apart).
+    #[serde(default)]
+    pub recordings_to_listen: u64,
+    /// Minutes of recordings to transcribe, rounded up.
+    #[serde(default)]
+    pub recording_minutes: u64,
+    /// Minutes of recordings whose voices are to be told apart, rounded up (equals
+    /// `recording_minutes` when the speaker files are present).
+    #[serde(default)]
+    pub separate_minutes: u64,
+    /// Of the recordings to listen to, those that already hold her "Who is speaking?"
+    /// choices (listening again clears them; the before state says so).
+    #[serde(default)]
+    pub recordings_relisten_named: u64,
 }

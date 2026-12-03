@@ -182,6 +182,7 @@ pub(crate) fn lay_out<'a>(
         packet: extras.packet.as_ref(),
         by_guid: &by_guid,
         documents: &extras.documents,
+        recordings: &extras.recordings,
         emoji_used,
     };
     let doc_view = view::build(input, req, &order, &facts, &unshown, &parts);

@@ -257,3 +257,47 @@ Typst (=0.15.x embedded as a library, fonts from `typst-assets`, no system font 
   that straddles both fails). `Verified.transcript_labels` names the `[S#]` used whose item has
   a transcript; `Verified.transcript_quotes` the quotes found only in a transcript, so the
   answer can say "from a machine transcript of a voice note".
+
+## Recorded conversations (schema 6)
+
+The full contract is `docs/RECORDINGS.md`; this is the crate-level summary.
+
+- vault-core (`recordings.rs`, `SCHEMA_VERSION = "6"`): raw `Recording` rows (`"rec-<uuid>"`,
+  origin `VoiceMemos` or `File`, time as read plus her own time) with their audio in blobs
+  (`EVB2` chunked above `BLOB_MAX_BYTES`; `read_blob` reads both, `open_blob_reader` streams).
+  `import_recordings(record, &[NewRecording]) -> RecordingImportSummary` (one per SHA-256),
+  `recordings()`, `recording(id)`, `recording_by_sha`, `recording_sources(id)`,
+  `recordings_needing_listening(model_id, with_speakers)`, `set_recording_time` /
+  `confirm_recording_time` / `clear_recording_time`, `save_listening(id, &Transcript,
+  Option<(&SpeakerSeparation, &SeparationIds)>)` (transcript and separation in one transaction), `separation(id)`, `decide_speaker(...)` (an
+  audited overlay with Undo), `speaker_decisions(id)`, `voice_prints(embedding_id, except)`,
+  `recording_turns(id)`, `recordings_matched_by_transcript(text)`, `messages_by_sender()`.
+  Integrity: `recording_digest` (raw recordings) and `speaker_digest` (separations), each kept
+  apart from `raw_digest`; saves are refused (`Corrupt`) when a table no longer matches its last
+  recorded digest; `verify()` reports `recordings_checked`, `recording_blobs_missing`,
+  `recording_digest_matches`, `speaker_rows_checked`, `speaker_rows_altered` and
+  `speaker_digest_matches`, all part of `is_ok()`.
+- ingest-recordings (new crate): `find_voice_memos(&Backup, work_dir, tz) -> VoiceMemosFound`
+  (CloudRecordings.db rows, with the ones listed but not in the backup counted apart),
+  `extract_voice_memo(...)`, `scan_paths(paths) -> (Vec<CandidateFile>, Vec<SkippedPath>)` (at
+  most `MAX_FILES`), `file_facts(path, tz)`, `recorded_time(...)` and `TimeSource` (Voice
+  Memos, tag, MP4 header, file name, file date; only the file date needs her check). Sources are
+  only read.
+- transcribe: `SPEAKER_MODELS` (pyannote segmentation 3.0 + 3D-Speaker CAM++, three files,
+  35,590,953 bytes, pinned like the speech files) with `speaker_models_present`,
+  `download_speaker_models`, `import_speaker_models`; `Diarizer::load(models_root, threads)` and
+  `diarize(&Audio, cancel) -> Diarization`; `Transcriber::transcribe_words` (words with times);
+  pure `speakers::{split_turns, join_turns, build_separation, match_voices, clips_for}`;
+  `decode_window_reader(reader, ext, start_ms, len_ms, cancel)` (one playback window from a
+  reader), `probe_codec`, `wav_bytes` (16 kHz mono 16-bit).
+- export-engine: `RecordingExhibit { recording, turns, person_names, source_words,
+  source_record_id, source_paths, audio_file_in_exhibit, separation_ids }` in
+  `ExhibitExtras.recordings`; the PDF prints each recording's labelled turns with
+  `RECORDING_EXHIBIT_LINE`; custody JSON `format_version` 4 lists recordings (never voice-print
+  numbers); the audio is copied to `recordings/R-<n> <name>` and listed in `SHA256SUMS.txt`.
+- desktop: commands `source_recordings`, `recordings_add`, `recordings_list`, `recording_get`,
+  `recording_set_time`, `recording_playback`, `recording_audio`, `recordings_listen`,
+  `speakers_pending`, `speaker_card`, `speaker_decide` (RECORDINGS.md section 6.2); jobs
+  `RecordingsAdd` and `RecordingsListen`; Voice Memos come in through `import_start`
+  (`ImportSelection.recordings`, `ImportDone.recordings`); the overnight run listens to
+  recordings as `recording:<id>` units after the voice notes.

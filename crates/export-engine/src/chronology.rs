@@ -203,6 +203,26 @@ pub fn chronology_rows(
     }
 
     // Stable: messages keep their transcript order among equal times.
+    // One row per recorded conversation, at its shown time (hers when she set one).
+    for (i, r) in extras.recordings.iter().enumerate() {
+        let at = r.recording.shown_utc();
+        let local = at.map(|t| t.with_timezone(&tz));
+        let (what, time_words) = crate::recording_chronology_text(r, tz);
+        rows.push(ChronologyRow {
+            at_utc: at,
+            date: local.map(|l| l.date_naive()),
+            local: local.map(|l| l.naive_local()),
+            time: time_words,
+            from: String::new(),
+            to: String::new(),
+            service: "Recorded conversation".into(),
+            what,
+            tags: tags_for(&r.recording.id, &[]),
+            private_note: note_for(&r.recording.id),
+            bates: format!("R-{}", i + 1),
+            item_id: r.recording.id.clone(),
+        });
+    }
     rows.sort_by_key(|r| (r.at_utc.is_none(), r.at_utc));
     Ok(rows)
 }

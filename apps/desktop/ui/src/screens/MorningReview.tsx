@@ -18,6 +18,10 @@ import { Details, Fold, MoreOptions } from "../components/Fold.tsx";
 import { SyncedFolderDialog, syncedPick, type SyncedPick } from "../components/SyncedFolder.tsx";
 import { SafetyBox } from "./Ask.tsx";
 import { PatternCounts } from "./PatternCounts.tsx";
+import type { SpeakerCard } from "../ipc-types.ts";
+import { formatOffset, listenFailed, namesNeededLine, parseTurnId, turnPlace } from "../lib/recordings.ts";
+import { openRecordingItem } from "../state/recordingNav.ts";
+import { StandaloneSpeakerCard } from "../components/SpeakerCard.tsx";
 
 /** Items shown in a section before "Show more". */
 export const FIRST_SHOWN = 5;
@@ -28,6 +32,7 @@ export const REVIEW_SECTIONS: ReadonlyArray<{ id: ReviewSection; title: string }
   { id: "Months", title: "Month by month" },
   { id: "Patterns", title: "Patterns in the messages" },
   { id: "VoiceNotes", title: "Voice notes listened to" },
+  { id: "Recordings", title: "Recorded conversations" },
   { id: "Checks", title: "Things to check" },
 ];
 
@@ -69,6 +74,7 @@ export function shownCount(total: number, expanded: boolean): number {
 
 /** "[S3] Mar 14, 2025, Alex": the words on a source chip (always with the year). */
 export function chipWords(s: AnswerSource, tz: string): string {
+  if (s.kind === "recording") return `[${s.label}] Recorded conversation, ${formatOffset(s.offset_ms ?? 0)}`;
   const who = s.who === "You" ? "you" : (s.who.split(" ")[0] ?? s.who);
   return `[${s.label}] ${s.when_utc ? `${formatDate(s.when_utc, tz)}, ` : ""}${who}`;
 }
@@ -127,6 +133,15 @@ export function MorningReviewScreen() {
     );
   }, []);
 
+  // Recording titles, for Patterns items that come from a recording (their id is a turn id).
+  const [recTitles, setRecTitles] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    api.recordingsList().then(
+      (rs) => setRecTitles(new Map(rs.map((r) => [r.id, r.title]))),
+      () => undefined,
+    );
+  }, []);
+
   const toggle = useCallback((id: ReviewSection, on: boolean) => {
     setOpen((s) => {
       const n = new Set(s);
@@ -150,6 +165,8 @@ export function MorningReviewScreen() {
 
   const openInTimeline = useCallback(
     (id: string) => {
+      // A recording or one of its turns opens the recording's page, at that turn.
+      if (openRecordingItem(go, "review", id)) return;
       setCameFromReview(true);
       go("timeline", id);
     },
@@ -230,11 +247,13 @@ export function MorningReviewScreen() {
   }
 
   const p = review.patterns;
+  const rec = review.recordings ?? null;
   const counts: Record<ReviewSection, number> = {
     Answers: review.answers.length,
     Months: review.months.length,
     Patterns: p.candidates.length,
     VoiceNotes: review.voice_notes.items.length,
+    Recordings: rec ? rec.awaiting_names.length + rec.failed.length + rec.listened : 0,
     Checks: review.checks.length,
   };
   const asides: Record<ReviewSection, string> = {
@@ -242,6 +261,7 @@ export function MorningReviewScreen() {
     Months: plural(review.months.length, "month"),
     Patterns: p.pending > 0 ? `${plural(p.pending, "message")} worth a look` : p.kept > 0 ? `${p.kept} kept` : "Nothing picked out",
     VoiceNotes: plural(review.voice_notes.transcribed, "voice note"),
+    Recordings: rec && rec.awaiting_names.length > 0 ? namesNeededLine(rec.awaiting_names.length) : plural(rec?.listened ?? 0, "recording"),
     Checks: review.checks.length === 0 ? "Nothing" : plural(review.checks.length, "thing"),
   };
   const sourceActions = { tz, onOpen: openInTimeline, onTag: (s: AnswerSource) => setTagFor(s), tagged };
@@ -317,7 +337,7 @@ export function MorningReviewScreen() {
       </section>
 
       <div className="review-sections">
-        {REVIEW_SECTIONS.map((s) => (
+        {REVIEW_SECTIONS.filter((s) => s.id !== "Recordings" || rec !== null).map((s) => (
           <Fold
             key={s.id}
             id={`review-${s.id}`}
@@ -330,9 +350,17 @@ export function MorningReviewScreen() {
             {s.id === "Answers" && <AnswersSection review={review} {...sourceActions} />}
             {s.id === "Months" && <MonthsSection review={review} {...sourceActions} />}
             {s.id === "Patterns" && (
-              <PatternsSection review={review} tz={tz} onDecide={decide} onOpen={sourceActions.onOpen} onCounts={() => setView("counts")} />
+              <PatternsSection
+                review={review}
+                tz={tz}
+                onDecide={decide}
+                onOpen={sourceActions.onOpen}
+                onCounts={() => setView("counts")}
+                recordingTitles={recTitles}
+              />
             )}
             {s.id === "VoiceNotes" && <VoiceSection review={review} tz={tz} onOpen={sourceActions.onOpen} />}
+            {s.id === "Recordings" && rec && <RecordingsSection rec={rec} tz={tz} onOpen={sourceActions.onOpen} />}
             {s.id === "Checks" && <ChecksSection review={review} onOpen={sourceActions.onOpen} />}
             {counts[s.id] === 0 && s.id !== "Patterns" && <p className="meta">Nothing here this time.</p>}
           </Fold>
@@ -539,6 +567,8 @@ export function PatternsSection(props: {
   onDecide: (c: PatternCandidate, d: PatternDecision) => void | Promise<void>;
   onOpen: (id: string) => void;
   onCounts: () => void;
+  /** Recording id to title (Patterns items from a recording). */
+  recordingTitles?: ReadonlyMap<string, string>;
 }) {
   const { review, tz } = props;
   const [all, toggleAll] = useExpanded("Patterns");
@@ -564,7 +594,7 @@ export function PatternsSection(props: {
       ) : (
         <ul className="pattern-list">
           {list.map((c) => (
-            <PatternItem key={c.id} c={c} tz={tz} onDecide={props.onDecide} onOpen={props.onOpen} />
+            <PatternItem key={c.id} c={c} tz={tz} onDecide={props.onDecide} onOpen={props.onOpen} recordingTitles={props.recordingTitles} />
           ))}
         </ul>
       )}
@@ -584,14 +614,18 @@ function PatternItem({
   tz,
   onDecide,
   onOpen,
+  recordingTitles,
 }: {
   c: PatternCandidate;
   tz: string;
   onDecide: (c: PatternCandidate, d: PatternDecision) => void | Promise<void>;
   onOpen: (id: string) => void;
+  recordingTitles?: ReadonlyMap<string, string>;
 }) {
   const [busy, setBusy] = useState(false);
   const cat = categoryOf(c.category);
+  // RECORDINGS.md 5.2: a candidate on a recording turn has the turn id as its message id.
+  const turn = parseTurnId(c.message_guid);
   const act = async (d: PatternDecision) => {
     setBusy(true);
     await onDecide(c, d);
@@ -601,13 +635,22 @@ function PatternItem({
     <li className="pattern-item" data-state={c.state}>
       <div className="pattern-cat">{cat.name}</div>
       <blockquote className="pattern-quote">“{c.quote}”</blockquote>
-      <p className="meta">
-        {c.sender_name}, {formatDate(c.sent_utc, tz)}
-        {c.from_me && c.chat_name ? ` · to ${c.chat_name}` : ""}{" "}
-        <button className="btn btn-link btn-sm" onClick={() => onOpen(c.message_guid)}>
-          Open in timeline
-        </button>
-      </p>
+      {turn ? (
+        <p className="meta">
+          {c.sender_name}, recorded conversation: {turnPlace(recordingTitles?.get(turn.recordingId) ?? "Recording", turn.startMs)}{" "}
+          <button className="btn btn-link btn-sm" onClick={() => onOpen(c.message_guid)}>
+            Play it<span className="sr-only"> from {formatOffset(turn.startMs)}</span>
+          </button>
+        </p>
+      ) : (
+        <p className="meta">
+          {c.sender_name}, {formatDate(c.sent_utc, tz)}
+          {c.from_me && c.chat_name ? ` · to ${c.chat_name}` : ""}{" "}
+          <button className="btn btn-link btn-sm" onClick={() => onOpen(c.message_guid)}>
+            Open in timeline
+          </button>
+        </p>
+      )}
       {c.from_transcript && <p className="meta heard-note">{HEARD_NOT_TYPED}</p>}
       {c.from_me && <p className="pattern-own">{PATTERN_WORDS.ownMessages}</p>}
       {c.state === "Pending" ? (
@@ -628,6 +671,65 @@ function PatternItem({
         </p>
       )}
     </li>
+  );
+}
+
+/** "Recorded conversations" (RECORDINGS.md 5.2): "Who is speaking?" cards first, then what failed. */
+function RecordingsSection({ rec, tz, onOpen }: { rec: NonNullable<MorningReview["recordings"]>; tz: string; onOpen: (id: string) => void }) {
+  const [all, toggleAll] = useExpanded("Recordings");
+  const [cards, setCards] = useState<Map<string, SpeakerCard>>(new Map());
+  const waiting = rec.awaiting_names.slice(0, shownCount(rec.awaiting_names.length, all));
+  const ids = waiting.map((r) => r.id).join(",");
+  useEffect(() => {
+    let alive = true;
+    for (const r of waiting) {
+      if (cards.has(r.id)) continue;
+      api.speakerCard(r.id).then(
+        (c) => alive && setCards((m) => new Map(m).set(r.id, c)),
+        () => undefined,
+      );
+    }
+    return () => {
+      alive = false;
+    };
+  }, [ids]);
+  return (
+    <div className="stack">
+      <p className="meta">
+        {plural(rec.listened, "recording")} listened to overnight. What was said is a machine-made transcript: check it against the audio.
+      </p>
+      {waiting.map((r) => {
+        const c = cards.get(r.id);
+        return c ? (
+          <StandaloneSpeakerCard key={r.id} card={c} tz={tz} level={3} onCard={(n) => setCards((m) => new Map(m).set(r.id, n))} />
+        ) : (
+          <p key={r.id} className="meta">
+            Getting {r.title} ready…
+          </p>
+        );
+      })}
+      <ShowMore total={rec.awaiting_names.length} expanded={all} onToggle={toggleAll} noun="recording" />
+      {rec.failed.length > 0 && (
+        <ul className="voice-list">
+          {rec.failed.map((r) => {
+            const t = listenFailed(r);
+            return (
+              <li key={r.id} className="review-item">
+                <p>
+                  <strong>{t.what}</strong> {t.safe}
+                </p>
+                <button className="btn btn-link btn-sm" onClick={() => onOpen(r.id)}>
+                  Open it<span className="sr-only">: {r.title}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {rec.awaiting_names.length === 0 && rec.failed.length === 0 && rec.listened > 0 && (
+        <p className="meta">Every voice has a name or a choice. You can change them on each recording's page.</p>
+      )}
+    </div>
   );
 }
 

@@ -19,6 +19,12 @@ import type {
   PatternMetrics,
   PatternMetricsQuery,
   PowerStatus,
+  PlaybackInfo,
+  RecordingDetail,
+  RecordingSummary,
+  SourceRecordings,
+  SpeakerCard,
+  SpeakerChoiceInput,
   TranscribeStatus,
   TranscriptView,
   ChatExportInfo,
@@ -66,8 +72,8 @@ export interface Backend {
   listen<E extends EventName>(event: E, cb: (payload: Events[E]) => void): Promise<Unlisten>;
   /** Native folder picker, opening at `defaultPath` when given; null when the person cancels. */
   pickFolder(title: string, defaultPath?: string): Promise<string | null>;
-  /** Native file picker (several files); empty when cancelled. */
-  pickFiles(title: string): Promise<string[]>;
+  /** Native file picker (several files, optionally only these extensions); empty when cancelled. */
+  pickFiles(title: string, filter?: { name: string; extensions: string[] }): Promise<string[]>;
   /** Native file picker for one file of the given types (extensions without dots); null when cancelled. */
   pickFile(title: string, filterName: string, extensions: string[]): Promise<string | null>;
   /** Native drag-and-drop over the window. The mock never fires it. */
@@ -127,8 +133,8 @@ async function tauriBackend(): Promise<Backend> {
       const picked = await dialog.open({ directory: true, multiple: false, title, ...(defaultPath ? { defaultPath } : {}) });
       return typeof picked === "string" ? picked : null;
     },
-    async pickFiles(title) {
-      const picked = await dialog.open({ directory: false, multiple: true, title });
+    async pickFiles(title, filter) {
+      const picked = await dialog.open({ directory: false, multiple: true, title, ...(filter ? { filters: [filter] } : {}) });
       if (picked === null) return [];
       return Array.isArray(picked) ? picked : [picked];
     },
@@ -260,6 +266,23 @@ export const api = {
   transcribeRemoveModel: (): Promise<null> => call("transcribe_remove_model", none),
   transcribeRun: (): Promise<JobStarted> => call("transcribe_run", none),
   transcriptGet: (sha256: string): Promise<TranscriptView | null> => call("transcript_get", { sha256 }),
+  // Recorded conversations (docs/RECORDINGS.md section 6.2)
+  sourceRecordings: (session: string): Promise<SourceRecordings> => call("source_recordings", { session }),
+  recordingsAdd: (paths: string[]): Promise<JobStarted> => call("recordings_add", { paths }),
+  recordingsList: (): Promise<RecordingSummary[]> => call("recordings_list", none),
+  recordingGet: (id: string): Promise<RecordingDetail> => call("recording_get", { id }),
+  /** `null` clears her time; `confirm` (with null) says "This time is right". */
+  recordingSetTime: (id: string, recorded_utc: string | null, confirm = false): Promise<RecordingSummary> =>
+    call("recording_set_time", confirm ? { id, recorded_utc, confirm } : { id, recorded_utc }),
+  recordingPlayback: (id: string, force_windows: boolean): Promise<PlaybackInfo> => call("recording_playback", { id, force_windows }),
+  /** The recording's bytes (Original) or one 16 kHz WAV window (Windows). Never written to disk. */
+  recordingAudio: (id: string, window: number): Promise<ArrayBuffer> => call("recording_audio", { id, window }),
+  recordingsListen: (ids: string[] | null): Promise<JobStarted> => call("recordings_listen", { ids }),
+  speakersPending: (): Promise<SpeakerCard[]> => call("speakers_pending", none),
+  speakerCard: (recording_id: string): Promise<SpeakerCard> => call("speaker_card", { recording_id }),
+  /** `choice: null` undoes her choice for that voice. */
+  speakerDecide: (recording_id: string, voice: number, choice: SpeakerChoiceInput | null, via_suggestion: boolean): Promise<SpeakerCard> =>
+    call("speaker_decide", { recording_id, voice, choice, via_suggestion }),
 
   /** Subscribes to a backend event. */
   async on<E extends EventName>(event: E, cb: (payload: Events[E]) => void): Promise<Unlisten> {
@@ -268,8 +291,8 @@ export const api = {
   async pickFolder(title: string, defaultPath?: string): Promise<string | null> {
     return (await backend()).pickFolder(title, defaultPath);
   },
-  async pickFiles(title: string): Promise<string[]> {
-    return (await backend()).pickFiles(title);
+  async pickFiles(title: string, filter?: { name: string; extensions: string[] }): Promise<string[]> {
+    return (await backend()).pickFiles(title, filter);
   },
   async pickFile(title: string, filterName: string, extensions: string[]): Promise<string | null> {
     return (await backend()).pickFile(title, filterName, extensions);

@@ -1165,3 +1165,76 @@ fn a_part_that_crashes_the_app_twice_is_skipped_on_the_next_continue() {
         review.checks
     );
 }
+
+// ------------------------------------------------------------------ recordings
+
+/// Two voices in every recording (stand-in for the speaker files; no model runs).
+struct TwoVoices;
+
+impl desktop::recordings::SpeakerEngine for TwoVoices {
+    fn diarize(
+        &self,
+        _: &transcribe::Audio,
+        _: &AtomicBool,
+    ) -> Result<transcribe::Diarization, transcribe::TranscribeError> {
+        let span = |start_ms, end_ms, voice| vault_core::VoiceSpan {
+            start_ms,
+            end_ms,
+            voice,
+        };
+        let voice = |voice, speech_ms, centroid: Vec<f32>| vault_core::SeparatedVoice {
+            voice,
+            speech_ms,
+            centroid,
+            clips: Vec::new(),
+        };
+        Ok(transcribe::Diarization {
+            spans: vec![span(0, 2_000, 1), span(2_000, 4_500, 2)],
+            voices: vec![
+                voice(1, 2_000, vec![1.0, 0.0, 0.0]),
+                voice(2, 2_500, vec![0.0, 1.0, 0.0]),
+            ],
+        })
+    }
+}
+
+#[test]
+fn recordings_are_listened_to_overnight_one_unit_each() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dir, ..) = build_case(tmp.path());
+    let (core, rx) = core_in(tmp.path());
+    let script = Arc::new(Script::default());
+    core.set_overnight_engines(Arc::new(FakeEngines(Arc::clone(&script))));
+    core.set_speaker_test_engine(Some(Arc::new(TwoVoices)));
+    open(&core, &dir);
+
+    // A 4.5 s fictional recording (a tone), added as a file.
+    let samples: Vec<f32> = (0..72_000)
+        .map(|i| (i as f32 * 220.0 * std::f32::consts::TAU / 16_000.0).sin() * 0.2)
+        .collect();
+    let file = tmp.path().join("20240607 180000.wav");
+    fs::write(&file, transcribe::wav_bytes(&samples)).expect("write recording");
+    let job = core
+        .recordings_add(vec![file.display().to_string()])
+        .expect("add")
+        .job;
+    let done = wait_for(&rx, "recordings-add-done", Some(&job));
+    assert!(done["error"].is_null(), "{done}");
+    let rec = core.recordings_list().expect("list")[0].id.clone();
+
+    let job = core.overnight_start(false).expect("start").job;
+    let done = wait_for(&rx, "overnight-done", Some(&job));
+    assert_eq!(done["outcome"], "Finished", "{done}");
+    let changes = done["changes"].to_string();
+    assert!(changes.contains("Listened to 1 recording"), "{changes}");
+    wait_for(&rx, "locked", None);
+    open(&core, &dir);
+    let review = core.review_get().expect("review").expect("a review");
+    assert_eq!(review.recordings.listened, 1);
+    assert_eq!(review.recordings.awaiting_names.len(), 1);
+    let detail = core.recording_get(&rec).expect("recording");
+    assert!(!detail.turns.is_empty());
+    // The stand-in speech has no word times, so its one sentence goes to one voice.
+    let card = core.speaker_card(&rec).expect("card");
+    assert!(card.separated && card.voices.len() == 2);
+}

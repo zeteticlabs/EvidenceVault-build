@@ -16,6 +16,7 @@ use vault_core::{Transcript, TranscriptSegment};
 
 use crate::audio::{self, Audio, AudioInput, SAMPLE_RATE};
 use crate::catalog::ModelSpec;
+use crate::speakers::Word;
 use crate::{Result, TranscribeError};
 
 const RATE: usize = SAMPLE_RATE as usize;
@@ -97,6 +98,28 @@ impl Transcriber {
 
     /// Transcribes audio already decoded to 16 kHz mono.
     pub fn transcribe_audio(&self, audio: &Audio, cancel: &AtomicBool) -> Result<Transcript> {
+        self.run(audio, cancel, None)
+    }
+
+    /// The same work as [`Transcriber::transcribe_audio`] (an identical [`Transcript`]) plus
+    /// every word with its time, from the model's token timestamps. A piece without usable
+    /// timestamps gives no words (the speaker split then falls back to whole segments).
+    pub fn transcribe_words(
+        &self,
+        audio: &Audio,
+        cancel: &AtomicBool,
+    ) -> Result<(Transcript, Vec<Word>)> {
+        let mut words = Vec::new();
+        let t = self.run(audio, cancel, Some(&mut words))?;
+        Ok((t, words))
+    }
+
+    fn run(
+        &self,
+        audio: &Audio,
+        cancel: &AtomicBool,
+        mut words: Option<&mut Vec<Word>>,
+    ) -> Result<Transcript> {
         let mut texts = Vec::new();
         let mut segments = Vec::new();
         let mut language = None;
@@ -123,6 +146,15 @@ impl Transcriber {
             let offset_ms = (start * 1000 / RATE) as u64;
             let piece_end_ms = (end * 1000 / RATE) as u64;
             let timestamps = r.timestamps.unwrap_or_default();
+            if let Some(w) = words.as_deref_mut() {
+                w.extend(words_of(
+                    &r.tokens,
+                    &timestamps,
+                    r.durations.as_deref(),
+                    offset_ms,
+                    piece_end_ms,
+                ));
+            }
             segments.extend(sentences(
                 &r.tokens,
                 &timestamps,
@@ -216,6 +248,81 @@ pub(crate) fn chunk_bounds(samples: &[f32]) -> Vec<(usize, usize)> {
 /// Collapses runs of white space.
 fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Words of one piece from its tokens: a token that starts with `▁` (U+2581) or a space starts
+/// a new word, others join the current one. A word ends at its last token's
+/// `timestamp + duration`, else the next token's timestamp, else +200 ms; times are offset by
+/// the piece start and clamped to its end. No usable timings: no words.
+pub(crate) fn words_of(
+    tokens: &[String],
+    timestamps: &[f32],
+    durations: Option<&[f32]>,
+    offset_ms: u64,
+    piece_end_ms: u64,
+) -> Vec<Word> {
+    if tokens.is_empty() || tokens.len() != timestamps.len() {
+        return Vec::new();
+    }
+    let ms = |secs: f32| (offset_ms + (secs.max(0.0) * 1000.0).round() as u64).min(piece_end_ms);
+    let end_of = |i: usize| -> f32 {
+        match durations.and_then(|d| d.get(i)) {
+            Some(d) if *d > 0.0 => timestamps[i] + d,
+            _ => timestamps
+                .get(i + 1)
+                .copied()
+                .unwrap_or(timestamps[i] + 0.2),
+        }
+    };
+    let mut out: Vec<Word> = Vec::new();
+    let mut current: Option<(usize, usize, String)> = None;
+    let flush = |cur: Option<(usize, usize, String)>, out: &mut Vec<Word>| {
+        if let Some((first, last, text)) = cur {
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                let start = ms(timestamps[first]);
+                out.push(Word {
+                    start_ms: start,
+                    end_ms: ms(end_of(last)).max(start),
+                    text,
+                });
+            }
+        }
+    };
+    for (i, tok) in tokens.iter().enumerate() {
+        let starts_word = tok.starts_with('\u{2581}') || tok.starts_with(' ');
+        let piece = tok.replace('\u{2581}', " ");
+        match current.as_mut() {
+            Some((_, last, text)) if !starts_word => {
+                *last = i;
+                text.push_str(&piece);
+            }
+            _ => {
+                flush(current.take(), &mut out);
+                current = Some((i, i, piece));
+            }
+        }
+    }
+    flush(current.take(), &mut out);
+    // A token may carry spaces inside it: keep one word per white-space separated piece so
+    // the words joined by single spaces equal the cleaned text.
+    out.into_iter()
+        .flat_map(|w| {
+            let parts: Vec<&str> = w.text.split_whitespace().collect();
+            if parts.len() <= 1 {
+                vec![w]
+            } else {
+                parts
+                    .into_iter()
+                    .map(|p| Word {
+                        start_ms: w.start_ms,
+                        end_ms: w.end_ms,
+                        text: p.to_string(),
+                    })
+                    .collect()
+            }
+        })
+        .collect()
 }
 
 /// Splits one piece into sentence segments using the token timings. Falls back to one segment
@@ -327,5 +434,48 @@ mod tests {
         let seg = sentences(&tokens, &[], None, 0, 2_000, "Hi. See you.");
         assert_eq!(seg.len(), 1);
         assert_eq!(seg[0].end_ms, 2_000);
+    }
+
+    #[test]
+    fn words_follow_token_boundaries() {
+        let tokens: Vec<String> = ["\u{2581}Hi", ".", "\u{2581}See", "\u{2581}yo", "u", "."]
+            .map(String::from)
+            .to_vec();
+        let ts = [0.1, 0.4, 1.0, 1.3, 1.5, 1.6];
+        let durs = [0.2, 0.1, 0.2, 0.2, 0.1, 0.1];
+        let w = words_of(&tokens, &ts, Some(&durs), 30_000, 31_650);
+        assert_eq!(
+            w,
+            vec![
+                Word {
+                    start_ms: 30_100,
+                    end_ms: 30_500,
+                    text: "Hi.".into()
+                },
+                Word {
+                    start_ms: 31_000,
+                    end_ms: 31_200,
+                    text: "See".into()
+                },
+                // Clamped to the piece end.
+                Word {
+                    start_ms: 31_300,
+                    end_ms: 31_650,
+                    text: "you.".into()
+                },
+            ]
+        );
+        let joined = w
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(joined, clean("Hi. See you."));
+        // Without durations: the next token's time, else +200 ms.
+        let w = words_of(&tokens, &ts, None, 0, 10_000);
+        assert_eq!((w[0].start_ms, w[0].end_ms), (100, 1_000));
+        assert_eq!(w[2].end_ms, 1_800);
+        // No usable timings: no words.
+        assert!(words_of(&tokens, &ts[..2], None, 0, 1_000).is_empty());
     }
 }

@@ -72,6 +72,9 @@ pub enum EvidenceKind {
     Document,
     /// A count the app computed (label `F#`, item id `fact:...`).
     Fact,
+    /// A run of one voice's turns in a recorded conversation (item id
+    /// `<recording id>@<start_ms>-<end_ms>`).
+    Recording,
 }
 
 impl EvidenceKind {
@@ -80,9 +83,19 @@ impl EvidenceKind {
             EvidenceKind::Message => "message",
             EvidenceKind::Document => "document",
             EvidenceKind::Fact => "fact",
+            EvidenceKind::Recording => "recorded conversation",
         }
     }
 }
+
+/// Marks the words of a recorded conversation's machine transcript in an item's text.
+pub const RECORDING_LABEL: &str = "(recorded conversation)";
+/// Longest excerpt kept from one turn.
+const TURN_EXCERPT_CHARS: usize = 800;
+/// Most turns taken from one recording.
+const TURNS_PER_RECORDING: usize = 12;
+/// Turns taken from a recording none of whose turns hold a question word.
+const TURNS_WITHOUT_MATCH: usize = 3;
 
 /// One item sent to the model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,11 +126,37 @@ pub struct EvidenceItem {
     /// the app, not typed, so they are shown with the transcript notice.
     #[serde(default)]
     pub transcript: Option<String>,
+    /// For a recorded-conversation turn: the recording it is in.
+    #[serde(default)]
+    pub recording_id: Option<String>,
+    /// For a recorded-conversation turn: where it starts in the recording.
+    #[serde(default)]
+    pub offset_ms: Option<u64>,
+    /// For a recorded-conversation turn: true when she named the voice (`who` is that name).
+    #[serde(default)]
+    pub speaker_confirmed: Option<bool>,
 }
 
 impl EvidenceItem {
+    /// For a recorded-conversation turn: the turn's words without [`RECORDING_LABEL`].
+    pub fn turn_text(&self) -> Option<&str> {
+        if self.kind != EvidenceKind::Recording {
+            return None;
+        }
+        Some(
+            self.text
+                .strip_prefix(RECORDING_LABEL)
+                .unwrap_or(&self.text)
+                .trim(),
+        )
+    }
+
     /// The item's text without the voice-note transcript part (what was typed or written).
     pub fn typed_text(&self) -> String {
+        if self.kind == EvidenceKind::Recording {
+            // Every word of a recording turn was heard by the app.
+            return String::new();
+        }
         match &self.transcript {
             Some(t) => self
                 .text
@@ -357,7 +396,7 @@ where
         .chain(hits.iter())
         .filter_map(|i| match i {
             TimelineItem::Message(m) => Some(m.guid.clone()),
-            TimelineItem::Document(_) => None,
+            TimelineItem::Document(_) | TimelineItem::Recording(_) => None,
         })
         .take(WIDEN_HITS)
         .collect();
@@ -403,6 +442,9 @@ where
             to: None,
             text: clean(&text, usize::MAX),
             transcript: None,
+            recording_id: None,
+            offset_ms: None,
+            speaker_confirmed: None,
         };
         let item = with_line(item, tz);
         used += item.line.chars().count() + 1;
@@ -414,13 +456,15 @@ where
         if used + 40 > budget_chars {
             break;
         }
-        let item = with_line(to_evidence(vault, &cand, &names, &words)?, tz);
-        let cost = item.line.chars().count() + 1;
-        if used + cost > budget_chars {
-            continue;
+        for item in to_evidence(vault, &cand, &names, &words)? {
+            let item = with_line(item, tz);
+            let cost = item.line.chars().count() + 1;
+            if used + cost > budget_chars {
+                continue;
+            }
+            used += cost;
+            kept.push((order, item));
         }
-        used += cost;
-        kept.push((order, item));
     }
     kept.sort_by(|(oa, a), (ob, b)| {
         (a.when_utc.is_none(), a.when_utc, *oa).cmp(&(b.when_utc.is_none(), b.when_utc, *ob))
@@ -510,8 +554,9 @@ fn to_evidence(
     item: &TimelineItem,
     names: &Names,
     words: &[String],
-) -> VaultResult<EvidenceItem> {
-    Ok(match item {
+) -> VaultResult<Vec<EvidenceItem>> {
+    Ok(vec![match item {
+        TimelineItem::Recording(r) => return recording_evidence(vault, r, names, words),
         TimelineItem::Message(m) => {
             let voice = voice_note_transcripts(vault, m)?;
             let spoken = voice
@@ -544,6 +589,9 @@ fn to_evidence(
                 text,
                 line: String::new(),
                 transcript,
+                recording_id: None,
+                offset_ms: None,
+                speaker_confirmed: None,
             }
         }
         TimelineItem::Document(d) => {
@@ -578,9 +626,101 @@ fn to_evidence(
                 ),
                 line: String::new(),
                 transcript: None,
+                recording_id: None,
+                offset_ms: None,
+                speaker_confirmed: None,
             }
         }
-    })
+    }])
+}
+
+/// Who a recorded voice is, as Ask shows it: "You", the person's name, "Someone else: Coach
+/// Taylor", or "Voice 2 (not confirmed)". Returns `(who, confirmed)`.
+pub fn voice_name(
+    turn: &vault_core::LabelledTurn,
+    person: impl Fn(&str) -> String,
+) -> (String, bool) {
+    use vault_core::SpeakerChoice;
+    let unconfirmed = || {
+        if turn.voice == 0 {
+            "Voice (not separated)".to_string()
+        } else {
+            format!("Voice {} (not confirmed)", turn.voice)
+        }
+    };
+    match turn.decision.as_ref().map(|d| &d.choice) {
+        Some(SpeakerChoice::Me) => ("You".into(), true),
+        Some(SpeakerChoice::Person { handle_key }) => (person(handle_key), true),
+        Some(SpeakerChoice::SomeoneElse { name: Some(n) }) if !n.trim().is_empty() => {
+            (format!("Someone else: {}", n.trim()), true)
+        }
+        Some(SpeakerChoice::SomeoneElse { .. }) => ("Someone else".into(), true),
+        Some(SpeakerChoice::NotSure) | None => (unconfirmed(), false),
+    }
+}
+
+/// The turns of one recording as items: one per run of one voice's turns, the runs holding a
+/// question word first (at most [`TURNS_PER_RECORDING`]); with no such run, the first few.
+fn recording_evidence(
+    vault: &Vault,
+    r: &vault_core::Recording,
+    names: &Names,
+    words: &[String],
+) -> VaultResult<Vec<EvidenceItem>> {
+    let Some(rt) = vault.recording_turns(&r.id)? else {
+        return Ok(Vec::new());
+    };
+    let lower: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    let hits = |t: &str| {
+        let t = t.to_lowercase();
+        lower.iter().any(|w| t.contains(w.as_str()))
+    };
+    let mut chosen: Vec<&vault_core::LabelledTurn> =
+        rt.turns.iter().filter(|t| hits(&t.text)).collect();
+    if chosen.is_empty() {
+        chosen = rt.turns.iter().take(TURNS_WITHOUT_MATCH).collect();
+    }
+    chosen.truncate(TURNS_PER_RECORDING);
+    let shown = r.shown_utc();
+    Ok(chosen
+        .into_iter()
+        .map(|t| {
+            let (who, confirmed) = voice_name(t, |k| names.person(k));
+            let words_of_turn = clean(
+                &excerpt_near(&t.text, words, TURN_EXCERPT_CHARS),
+                TURN_EXCERPT_CHARS + 200,
+            );
+            EvidenceItem {
+                label: String::new(),
+                item_id: t.turn_id(&r.id),
+                kind: EvidenceKind::Recording,
+                service: Some(format!(
+                    "{} into \"{}\"",
+                    clock(t.start_ms),
+                    clean(&r.title, 80).replace('"', "'")
+                )),
+                when_utc: shown.map(|s| s + Duration::milliseconds(t.start_ms as i64)),
+                who: clean(&who, 120),
+                to: None,
+                text: format!("{RECORDING_LABEL} {words_of_turn}"),
+                line: String::new(),
+                transcript: Some(words_of_turn),
+                recording_id: Some(r.id.clone()),
+                offset_ms: Some(t.start_ms),
+                speaker_confirmed: Some(confirmed),
+            }
+        })
+        .collect())
+}
+
+/// `12:04` or `1:02:03` from milliseconds.
+pub(crate) fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
 }
 
 fn doc_kind(d: &Document) -> &'static str {

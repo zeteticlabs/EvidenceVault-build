@@ -362,6 +362,9 @@ fn dated(label: &str, when: &str, who: &str, text: &str) -> EvidenceItem {
         text: text.into(),
         line: format!("[{label}] | {when} | message | {who} | {text}"),
         transcript: None,
+        recording_id: None,
+        offset_ms: None,
+        speaker_confirmed: None,
     }
 }
 
@@ -747,4 +750,183 @@ fn starter_answers_keep_only_the_four_sections() {
     assert!(v.text.contains("Based on 3 items shown to me."));
     assert!(v.removed.iter().any(|r| r.contains("unfair")));
     assert_eq!(v.used_labels, ["S1"]);
+}
+
+/// A recorded-conversation turn as Ask sends it.
+fn turn(label: &str, who: &str, confirmed: bool, text: &str) -> EvidenceItem {
+    let body = format!("{} {text}", crate::retrieval::RECORDING_LABEL);
+    EvidenceItem {
+        label: label.into(),
+        item_id: format!("rec-1@{}-{}", 1000, 4000),
+        kind: EvidenceKind::Recording,
+        service: Some("0:01 into \"Kitchen talk\"".into()),
+        when_utc: None,
+        who: who.into(),
+        to: None,
+        text: body.clone(),
+        line: format!("[{label}] | 2025-03-14 18:02 | recorded conversation | {who} | {body}"),
+        transcript: Some(text.into()),
+        recording_id: Some("rec-1".into()),
+        offset_ms: Some(1000),
+        speaker_confirmed: Some(confirmed),
+    }
+}
+
+/// S3 is a message from Alex Example; S12 a recording turn by `who`.
+fn mixed(who: &str, confirmed: bool) -> Evidence {
+    let mut items: Vec<EvidenceItem> = (1..=11)
+        .map(|n| item(&format!("S{n}"), "Pickup is at 5:30 on Friday."))
+        .collect();
+    items.push(turn(
+        "S12",
+        who,
+        confirmed,
+        "I won't bring them on Saturday, forget it.",
+    ));
+    Evidence {
+        items,
+        header_facts: Vec::new(),
+    }
+}
+
+#[test]
+fn recording_quotes_need_the_right_speaker() {
+    let unconfirmed = mixed("Voice 2 (not confirmed)", false);
+    let removed = |answer: &str, ev: &Evidence| !verify(answer, ev).removed.is_empty();
+    // A pronoun or a role for an unconfirmed voice.
+    assert!(removed(
+        "He said \"I won't bring them on Saturday\" [S12].",
+        &unconfirmed
+    ));
+    assert!(removed(
+        "The other parent said \"I won't bring them on Saturday\" [S12].",
+        &unconfirmed
+    ));
+    // The mixed citation: S3's sender never lends itself to the recording quote.
+    let mixed_answer = "Alex said \"I won't bring them on Saturday\" [S3][S12].";
+    assert!(removed(mixed_answer, &unconfirmed));
+    assert!(removed(mixed_answer, &mixed("You", true)));
+    assert!(removed(mixed_answer, &mixed("Jordan Sample", true)));
+    let kept = verify(mixed_answer, &mixed("Alex Example", true));
+    assert!(kept.removed.is_empty(), "{:?}", kept.removed);
+    assert_eq!(kept.recording_labels, ["S12"]);
+    assert!(
+        kept.transcript_quotes
+            .iter()
+            .any(|q| q.contains("won't bring them"))
+    );
+    // An unlabelled quote of an unconfirmed voice; its own label is fine.
+    assert!(removed(
+        "The recording has \"I won't bring them on Saturday\" [S12].",
+        &unconfirmed
+    ));
+    assert!(removed(
+        "\"I won't bring them on Saturday\" was in the recording.",
+        &unconfirmed
+    ));
+    let v = verify(
+        "Voice 2 said \"I won't bring them on Saturday\" [S12].",
+        &unconfirmed,
+    );
+    assert!(v.removed.is_empty(), "{:?}", v.removed);
+    // A confirmed person: a pronoun or role is fine; "you" is not.
+    let alex = mixed("Alex Example", true);
+    let ok = |answer: &str, ev: &Evidence| verify(answer, ev).removed.is_empty();
+    assert!(ok(
+        "He said \"I won't bring them on Saturday\" [S12].",
+        &alex
+    ));
+    assert!(removed(
+        "You said \"I won't bring them on Saturday\" [S12].",
+        &alex
+    ));
+    let me = mixed("You", true);
+    assert!(ok(
+        "You said \"I won't bring them on Saturday\" [S12].",
+        &me
+    ));
+    assert!(removed(
+        "She said \"I won't bring them on Saturday\" [S12].",
+        &me
+    ));
+    // An unlabelled quote of a confirmed turn passes.
+    assert!(ok("\"I won't bring them on Saturday\" [S12].", &alex));
+}
+
+#[test]
+fn recording_paraphrase_and_wrong_speaker_are_dropped() {
+    let alex = mixed("Alex Example", true);
+    // Not word for word.
+    let v = verify(
+        "Alex said \"I will never bring them on Saturday\" [S12].",
+        &alex,
+    );
+    assert_eq!(v.removed.len(), 1);
+    // Another person named.
+    let v = verify(
+        "Jordan said \"I won't bring them on Saturday\" [S12].",
+        &alex,
+    );
+    assert_eq!(v.removed.len(), 1);
+    // No quotation, but a person named for an unconfirmed voice.
+    let v = verify(
+        "Alex said they would not come [S12].",
+        &mixed("Voice 2 (not confirmed)", false),
+    );
+    assert_eq!(v.removed.len(), 1);
+    // A quote split across two turns is not one quote.
+    let mut ev = mixed("Alex Example", true);
+    ev.items
+        .push(turn("S13", "Alex Example", true, "Sunday works for me."));
+    let v = verify("Alex said \"forget it Sunday works\" [S12][S13].", &ev);
+    assert_eq!(v.removed.len(), 1);
+}
+
+#[test]
+fn voice_names_as_ask_shows_them() {
+    use vault_core::{LabelledTurn, SpeakerChoice, SpeakerDecision};
+    let t = |voice: u32, choice: Option<SpeakerChoice>| LabelledTurn {
+        start_ms: 0,
+        end_ms: 1,
+        voice,
+        text: "x".into(),
+        decision: choice.map(|choice| SpeakerDecision {
+            voice,
+            choice,
+            via_suggestion: false,
+            decided_utc: Utc::now(),
+        }),
+    };
+    let person = |k: &str| {
+        if k == "h1" {
+            "Alex Example".to_string()
+        } else {
+            k.to_string()
+        }
+    };
+    let name = |turn: LabelledTurn| crate::retrieval::voice_name(&turn, person);
+    assert_eq!(name(t(1, Some(SpeakerChoice::Me))), ("You".into(), true));
+    assert_eq!(
+        name(t(
+            2,
+            Some(SpeakerChoice::Person {
+                handle_key: "h1".into()
+            })
+        )),
+        ("Alex Example".into(), true)
+    );
+    assert_eq!(
+        name(t(
+            3,
+            Some(SpeakerChoice::SomeoneElse {
+                name: Some("Coach Taylor".into())
+            })
+        )),
+        ("Someone else: Coach Taylor".into(), true)
+    );
+    assert_eq!(
+        name(t(2, Some(SpeakerChoice::NotSure))),
+        ("Voice 2 (not confirmed)".into(), false)
+    );
+    assert_eq!(name(t(2, None)), ("Voice 2 (not confirmed)".into(), false));
 }

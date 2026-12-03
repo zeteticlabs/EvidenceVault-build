@@ -558,6 +558,7 @@ pub(crate) struct DocView {
     days: Vec<DayView>,
     attachment_index: Vec<IndexEntry>,
     images: Vec<FullImage>,
+    recordings: Vec<crate::RecordingView>,
 }
 
 /// An image the PDF can show: its virtual path and pixel size (after EXIF rotation).
@@ -600,6 +601,7 @@ fn kind_words(kind: &SourceKind) -> String {
         SourceKind::MacMessagesDb => "Mac Messages database (chat.db)".into(),
         SourceKind::RawMessagesDb => "Messages database file".into(),
         SourceKind::ImportedFiles => "Documents added by hand".into(),
+        SourceKind::RecordingFiles => "Recording files added by hand".into(),
         SourceKind::WhatsAppChatExport => "WhatsApp chat export file (text written by WhatsApp; \
              it can be edited after export, so it is weaker than a phone backup)"
             .into(),
@@ -790,6 +792,8 @@ pub(crate) struct ExhibitParts<'a> {
     pub(crate) by_guid: &'a HashMap<&'a str, &'a PacketMessage>,
     /// Documents listed on the cover.
     pub(crate) documents: &'a [Document],
+    /// Recorded conversations, after the messages.
+    pub(crate) recordings: &'a [crate::RecordingExhibit],
     /// True when some message text is drawn with the bundled emoji font.
     pub(crate) emoji_used: bool,
 }
@@ -1296,6 +1300,12 @@ pub(crate) fn build(
         days,
         attachment_index,
         images,
+        recordings: parts
+            .recordings
+            .iter()
+            .enumerate()
+            .map(|(i, r)| crate::recording_view(r, i + 1, tz))
+            .collect(),
     }
 }
 

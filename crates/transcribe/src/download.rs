@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use crate::catalog::{ModelFile, ModelSpec};
+use crate::catalog::{ModelFile, ModelSpec, SPEAKER_MODELS};
 use crate::{Result, TranscribeError};
 
 const BUF: usize = 1 << 20;
@@ -218,6 +218,87 @@ pub fn download_file(
     }
     fs::rename(&part, &final_path)?;
     Ok(final_path)
+}
+
+/// The folder the speaker separation files live in.
+pub fn speaker_models_dir(models_root: &Path) -> PathBuf {
+    models_root.join(SPEAKER_MODELS.dir_name)
+}
+
+/// True when every speaker separation file is in place with the right size.
+pub fn speaker_models_present(models_root: &Path) -> bool {
+    let dir = speaker_models_dir(models_root);
+    SPEAKER_MODELS
+        .files()
+        .iter()
+        .all(|f| fs::metadata(dir.join(f.file_name)).is_ok_and(|m| m.len() == f.size))
+}
+
+/// Download the speaker separation files (resumable, SHA-256 checked, files already in place
+/// skipped), like [`download_model`]. Returns their folder.
+pub fn download_speaker_models(
+    models_root: &Path,
+    progress: &dyn Fn(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
+    let dir = speaker_models_dir(models_root);
+    let total = SPEAKER_MODELS.total_size();
+    let mut before = 0u64;
+    for f in SPEAKER_MODELS.files() {
+        let base = before;
+        download_file(f, &dir, &|done, _| progress(base + done, total), cancel)?;
+        before += f.size;
+    }
+    progress(total, total);
+    Ok(dir)
+}
+
+/// Import the speaker separation files from a folder (each checked by size and SHA-256
+/// before anything is copied). Returns their folder.
+pub fn import_speaker_models(
+    from_dir: &Path,
+    models_root: &Path,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
+    let dir = speaker_models_dir(models_root);
+    import_files(&SPEAKER_MODELS.files(), from_dir, &dir, cancel)?;
+    Ok(dir)
+}
+
+/// True when `from_dir` holds every speaker separation file under its name (sizes only; the
+/// import checks fingerprints).
+pub fn folder_has_speaker_models(from_dir: &Path) -> bool {
+    SPEAKER_MODELS
+        .files()
+        .iter()
+        .all(|f| fs::metadata(from_dir.join(f.file_name)).is_ok_and(|m| m.len() == f.size))
+}
+
+fn import_files(
+    files: &[&ModelFile],
+    from_dir: &Path,
+    dir: &Path,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    for f in files {
+        let src = from_dir.join(f.file_name);
+        let len = fs::metadata(&src)?.len();
+        if len != f.size || !hash_file(&src, cancel)?.eq_ignore_ascii_case(f.sha256) {
+            return Err(TranscribeError::HashMismatch);
+        }
+    }
+    fs::create_dir_all(dir)?;
+    for f in files {
+        let src = from_dir.join(f.file_name);
+        let dest = dir.join(f.file_name);
+        if fs::canonicalize(&src).ok() == fs::canonicalize(&dest).ok() {
+            continue;
+        }
+        let part = part_path(dir, f.file_name);
+        fs::copy(&src, &part)?;
+        fs::rename(&part, &dest)?;
+    }
+    Ok(())
 }
 
 /// Import the model from a folder the user already has (e.g. copied from another computer on a

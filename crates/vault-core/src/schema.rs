@@ -18,7 +18,7 @@
 //! the same tables and column order.
 
 /// Schema version stored in `case_meta`.
-pub(crate) const SCHEMA_VERSION: &str = "5";
+pub(crate) const SCHEMA_VERSION: &str = "6";
 
 /// Upgrades a version 1 database (no `attachments.bytes_status`) to version 2. Rows whose
 /// file was not in the source become `not_in_source`; every other row keeps `stored`, and
@@ -205,6 +205,77 @@ CREATE TABLE pattern_decisions (
     decision        TEXT NOT NULL,
     decided_utc     TEXT NOT NULL,
     PRIMARY KEY (message_guid, category)
+);
+"#;
+
+/// Upgrades a version 5 database to version 6: recorded conversations (docs/RECORDINGS.md
+/// section 3). Raw rows (`recordings`, `recording_sources`, digested as `recording_digest`),
+/// derived speaker separations (`speaker_separations`, digested as `speaker_digest`) and her
+/// decisions (`recording_times`, `speaker_decisions`, `voice_prints`; overlays replayed from the
+/// audit log by `Vault::verify`). No existing row is changed. The caller sets `schema_version`
+/// and writes the audit event in the same transaction.
+pub(crate) const UPGRADE_5_TO_6: &str = r#"
+CREATE TABLE recordings (
+    id               TEXT PRIMARY KEY,
+    sha256           TEXT NOT NULL UNIQUE,
+    file_name        TEXT NOT NULL,
+    extension        TEXT,
+    size_bytes       INTEGER NOT NULL,
+    origin           TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    recorded_utc     TEXT,
+    time_source      TEXT NOT NULL,
+    time_note        TEXT,
+    needs_time_check INTEGER NOT NULL DEFAULT 0,
+    duration_ms      INTEGER,
+    recently_deleted INTEGER NOT NULL DEFAULT 0,
+    source_row_json  TEXT,
+    first_record_id  TEXT NOT NULL,
+    imported_utc     TEXT NOT NULL
+);
+CREATE TABLE recording_sources (
+    recording_id  TEXT NOT NULL,
+    record_id     TEXT NOT NULL,
+    source_path   TEXT NOT NULL,
+    PRIMARY KEY (recording_id, record_id, source_path)
+);
+
+CREATE TABLE speaker_separations (
+    recording_id         TEXT PRIMARY KEY,
+    transcript_model_id  TEXT NOT NULL,
+    transcript_sha256    TEXT NOT NULL,
+    segmentation_id      TEXT NOT NULL,
+    embedding_id         TEXT NOT NULL,
+    engine               TEXT NOT NULL,
+    separation_json      TEXT NOT NULL,
+    created_utc          TEXT NOT NULL,
+    content_sha256       TEXT NOT NULL
+);
+
+CREATE TABLE recording_times (
+    recording_id   TEXT PRIMARY KEY,
+    recorded_utc   TEXT NOT NULL,
+    confirmed_only INTEGER NOT NULL DEFAULT 0,
+    set_utc        TEXT NOT NULL
+);
+CREATE TABLE speaker_decisions (
+    recording_id    TEXT NOT NULL,
+    voice           INTEGER NOT NULL,
+    choice_json     TEXT NOT NULL,
+    via_suggestion  INTEGER NOT NULL,
+    decided_utc     TEXT NOT NULL,
+    PRIMARY KEY (recording_id, voice)
+);
+CREATE TABLE voice_prints (
+    id            INTEGER PRIMARY KEY,
+    who_key       TEXT NOT NULL,
+    embedding_id  TEXT NOT NULL,
+    dim           INTEGER NOT NULL,
+    embedding     BLOB NOT NULL,
+    recording_id  TEXT NOT NULL,
+    voice         INTEGER NOT NULL,
+    created_utc   TEXT NOT NULL,
+    UNIQUE (recording_id, voice)
 );
 "#;
 

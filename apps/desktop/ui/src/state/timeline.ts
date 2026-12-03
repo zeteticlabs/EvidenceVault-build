@@ -32,6 +32,8 @@ export interface TimelineModel {
   generation: number;
   selected: number | null;
   error: string | null;
+  /** Recordings whose machine transcript matched the search (RECORDINGS.md 1.5). */
+  transcriptMatches: string[];
 }
 
 /** Starting model. */
@@ -44,6 +46,7 @@ export const initialTimeline: TimelineModel = {
   generation: 0,
   selected: null,
   error: null,
+  transcriptMatches: [],
 };
 
 /** Timeline actions. */
@@ -56,13 +59,15 @@ export type TimelineAction =
   | { type: "move"; delta: number }
   | { type: "replace-item"; item: TimelineItem };
 
-/** Item id: message GUID or document id. */
+/** Item id: message GUID, document id or recording id. */
 export function timelineItemId(item: TimelineItem): string {
+  if ("Recording" in item) return item.Recording.id;
   return "Message" in item ? item.Message.guid : item.Document.id;
 }
 
-/** UTC time of an item, or null for an undated document. */
+/** UTC time of an item, or null for an undated document or a recording with no time. */
 export function timelineItemTime(item: TimelineItem): string | null {
+  if ("Recording" in item) return item.Recording.recorded_utc;
   return "Message" in item ? item.Message.sent_utc : item.Document.document_date_utc;
 }
 
@@ -80,6 +85,7 @@ export function timelineReducer(m: TimelineModel, a: TimelineAction): TimelineMo
         selected: null,
         loading: true,
         error: null,
+        transcriptMatches: [],
       };
     case "loading":
       if (a.generation !== m.generation) return m;
@@ -87,7 +93,9 @@ export function timelineReducer(m: TimelineModel, a: TimelineAction): TimelineMo
     case "page": {
       if (a.generation !== m.generation) return m;
       const items = a.append ? [...m.items, ...a.page.items] : a.page.items;
-      return { ...m, items, next: a.page.next_cursor, total: a.page.total, loading: false, error: null };
+      const found = a.page.transcript_matches ?? [];
+      const transcriptMatches = a.append ? [...new Set([...m.transcriptMatches, ...found])] : found;
+      return { ...m, items, next: a.page.next_cursor, total: a.page.total, loading: false, error: null, transcriptMatches };
     }
     case "failed":
       if (a.generation !== m.generation) return m;

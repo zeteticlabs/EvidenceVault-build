@@ -9,6 +9,7 @@
 //! - [`snapshot_sqlite`]: copy a live SQLite database out before opening it.
 
 mod audit;
+mod blobs;
 mod config;
 mod crypto;
 mod documents;
@@ -17,6 +18,7 @@ mod exhibit;
 pub mod hash;
 pub mod model;
 mod query;
+mod recordings;
 mod review;
 mod schema;
 mod snapshot;
@@ -33,11 +35,14 @@ mod tests;
 #[cfg(test)]
 mod tests_phase2;
 #[cfg(test)]
+mod tests_recordings;
+#[cfg(test)]
 mod tests_review;
 #[cfg(test)]
 mod tests_transcripts;
 
 pub use audit::{AuditEvent, GENESIS_HASH};
+pub use blobs::{BLOB_MAX_BYTES, BlobReader, WHOLE_READ_MAX_BYTES};
 pub use config::{
     BLOBS_DIR, FORMAT_NAME, FORMAT_VERSION, KdfConfig, VAULT_DB, VAULT_JSON, VaultConfig,
 };
@@ -50,6 +55,11 @@ pub use exhibit::{
 };
 pub use model::*;
 pub use query::{MessageQuery, fts5_query_from_user};
+pub use recordings::{
+    LabelledTurn, NewRecording, Recording, RecordingImportSummary, RecordingOrigin, RecordingTurns,
+    SeparatedVoice, SeparationIds, SeparationMeta, SpeakerChoice, SpeakerDecision,
+    SpeakerSeparation, SpeakerTurn, VoicePrint, VoiceSpan, resolve_turn_id, time_source_words,
+};
 pub use review::{
     AudioNote, CandidateDecision, DocumentNeedingText, DocumentTextRow, PatternCandidateRow,
     ReviewAnswerRow, ReviewMessage, ReviewMonthRow, ReviewRow, ReviewRun, ReviewUnit, UnitSave,

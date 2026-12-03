@@ -61,6 +61,15 @@ pub struct TranscribeStatus {
     /// Distinct voice notes the open case holds (0 when no case is open).
     pub voice_notes_total: u64,
     pub voice_notes_transcribed: u64,
+    /// The files that tell voices apart are here (`speakers-v1`).
+    pub speakers_present: bool,
+    /// Bytes of their download (35,590,953).
+    pub speakers_download_bytes: u64,
+    /// Their licence attribution, shown in Settings.
+    pub speakers_attribution: String,
+    /// Recordings in the open case, and how many have been listened to.
+    pub recordings_total: u64,
+    pub recordings_listened: u64,
 }
 
 /// Event `transcribe-download-progress`.
@@ -164,6 +173,19 @@ pub trait SpeechEngine: Send + Sync {
         input: &AudioInput,
         cancel: &AtomicBool,
     ) -> Result<Transcript, TranscribeError>;
+    /// Transcribes decoded audio and gives every word with its time (recordings). The default
+    /// gives no words, so the speaker split falls back to whole segments.
+    fn transcribe_words(
+        &self,
+        audio: &transcribe::Audio,
+        cancel: &AtomicBool,
+    ) -> Result<(Transcript, Vec<transcribe::Word>), TranscribeError> {
+        let input = AudioInput::Bytes {
+            data: transcribe::wav_bytes(&audio.samples),
+            extension: Some("wav".into()),
+        };
+        Ok((self.transcribe(&input, cancel)?, Vec::new()))
+    }
 }
 
 impl SpeechEngine for Transcriber {
@@ -177,6 +199,14 @@ impl SpeechEngine for Transcriber {
         cancel: &AtomicBool,
     ) -> Result<Transcript, TranscribeError> {
         Transcriber::transcribe(self, input, cancel)
+    }
+
+    fn transcribe_words(
+        &self,
+        audio: &transcribe::Audio,
+        cancel: &AtomicBool,
+    ) -> Result<(Transcript, Vec<transcribe::Word>), TranscribeError> {
+        Transcriber::transcribe_words(self, audio, cancel)
     }
 }
 
@@ -195,6 +225,10 @@ pub struct TranscribeState {
     listening: AtomicBool,
     test_engine: Mutex<Option<Arc<dyn SpeechEngine>>>,
     test_spec: Mutex<Option<&'static ModelSpec>>,
+    /// Tests only: tells voices apart instead of the real speaker files.
+    pub(crate) test_speakers: Mutex<Option<Arc<dyn crate::recordings::SpeakerEngine>>>,
+    /// The playback mode chosen per recording id (`recording_playback`).
+    pub(crate) playback: Mutex<std::collections::HashMap<String, crate::recordings::PlaybackMode>>,
 }
 
 impl TranscribeState {
@@ -410,6 +444,15 @@ impl Core {
         (*lock(&self.transcribe.test_spec)).unwrap_or(&PARAKEET_V3_INT8)
     }
 
+    /// The id of the speech model transcripts are made with.
+    pub(crate) fn speech_model_id(&self) -> String {
+        match self.test_engine() {
+            // A stand-in engine's transcripts carry its own id.
+            Some(e) => e.model_id().to_string(),
+            None => self.speech_spec().id.to_string(),
+        }
+    }
+
     fn test_engine(&self) -> Option<Arc<dyn SpeechEngine>> {
         lock(&self.transcribe.test_engine).clone()
     }
@@ -441,15 +484,22 @@ impl Core {
     /// `transcribe_status()`.
     pub fn transcribe_status(&self) -> TranscribeStatus {
         let spec = self.speech_spec();
-        let (total, transcribed) = if self.is_unlocked() {
+        let (total, transcribed, rec_total, rec_listened) = if self.is_unlocked() {
             self.with_vault(|open| {
                 let all = open.vault.audio_attachments()?.len() as u64;
                 let left = open.vault.attachments_needing_transcripts()?.len() as u64;
-                Ok((all, all.saturating_sub(left)))
+                let recs = open.vault.recordings()?;
+                let mut listened = 0u64;
+                for r in &recs {
+                    if open.vault.transcript_for(&r.sha256)?.is_some() {
+                        listened += 1;
+                    }
+                }
+                Ok((all, all.saturating_sub(left), recs.len() as u64, listened))
             })
-            .unwrap_or((0, 0))
+            .unwrap_or((0, 0, 0, 0))
         } else {
-            (0, 0)
+            (0, 0, 0, 0)
         };
         TranscribeStatus {
             enabled: lock(&self.config).transcribe.enabled,
@@ -462,6 +512,11 @@ impl Core {
                 .map(|d| d.state.clone()),
             voice_notes_total: total,
             voice_notes_transcribed: transcribed,
+            speakers_present: self.speakers_present(),
+            speakers_download_bytes: transcribe::SPEAKER_MODELS.total_size(),
+            speakers_attribution: transcribe::SPEAKER_MODELS.attribution.to_string(),
+            recordings_total: rec_total,
+            recordings_listened: rec_listened,
         }
     }
 
@@ -483,6 +538,24 @@ impl Core {
         progress: &dyn Fn(u64, u64),
     ) -> ApiResult<PathBuf> {
         let spec = self.speech_spec();
+        let root = self.opts.models_dir.clone();
+        let speech_needed = !transcribe::model_present(&root, spec);
+        // The speaker files come with the speech files (same opt-in); tests that stand in a
+        // fake speech catalog never reach the network for them.
+        let speakers_needed = lock(&self.transcribe.test_spec).is_none()
+            && lock(&self.transcribe.test_speakers).is_none()
+            && !transcribe::speaker_models_present(&root);
+        let speech_total = if speech_needed || !speakers_needed {
+            spec.total_size()
+        } else {
+            0
+        };
+        let total = speech_total
+            + if speakers_needed {
+                transcribe::SPEAKER_MODELS.total_size()
+            } else {
+                0
+            };
         {
             let mut slot = lock(&self.transcribe.download);
             if slot.is_some() {
@@ -496,7 +569,7 @@ impl Core {
                     job: job.to_string(),
                     model_id: spec.id.to_string(),
                     done_bytes: 0,
-                    total_bytes: spec.total_size(),
+                    total_bytes: total,
                 },
                 cancel: Arc::clone(&cancel),
             });
@@ -509,7 +582,19 @@ impl Core {
             progress(done, total);
         };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            transcribe::download_model(spec, &self.opts.models_dir, &report, &cancel)
+            let dir = if speech_total > 0 {
+                transcribe::download_model(spec, &root, &|d, _| report(d, total), &cancel)?
+            } else {
+                transcribe::model_dir(&root, spec)
+            };
+            if speakers_needed {
+                transcribe::download_speaker_models(
+                    &root,
+                    &|d, _| report(speech_total + d, total),
+                    &cancel,
+                )?;
+            }
+            Ok(dir)
         }));
         lock(&self.transcribe.download).take();
         match result {
@@ -587,6 +672,13 @@ impl Core {
             .map(|f| f.file_name)
             .filter(|name| !dir.join(name).is_file())
             .collect();
+        let has_speakers = transcribe::folder_has_speaker_models(dir);
+        if has_speakers {
+            transcribe::import_speaker_models(dir, &self.opts.models_dir, &AtomicBool::new(false))?;
+            if !missing.is_empty() {
+                return Ok(self.transcribe_status());
+            }
+        }
         if !missing.is_empty() {
             return Err(ApiError::not_found(format!(
                 "That folder does not hold the speech files. It needs these four: {}.",
@@ -610,6 +702,7 @@ impl Core {
                 "The speech files are still downloading. Cancel the download first.",
             ));
         }
+        self.check_not_busy(JobKind::RecordingsListen)?;
         if self.transcribe.listening.load(Ordering::SeqCst) {
             return Err(ApiError::new(
                 ErrorCode::Busy,
@@ -631,6 +724,17 @@ impl Core {
         }
         // The folder only held these files; leave it if anything else is in it.
         let _ = fs::remove_dir(&dir);
+        let speakers = transcribe::speaker_models_dir(&self.opts.models_dir);
+        for f in transcribe::SPEAKER_MODELS.files() {
+            for name in [f.file_name.to_string(), format!("{}.part", f.file_name)] {
+                match fs::remove_file(speakers.join(name)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(ApiError::io("remove the speaker files", &e)),
+                }
+            }
+        }
+        let _ = fs::remove_dir(&speakers);
         Ok(())
     }
 

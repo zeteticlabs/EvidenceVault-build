@@ -30,8 +30,8 @@ use crate::core::{Core, JobCtx, JobKind};
 use crate::error::{ApiError, ApiResult, ErrorCode, needs_full_disk_access};
 use crate::types::{
     ChatExportChoices, ChatExportInfo, DiscoveredSources, FoundBackup, ImportDone, ImportProgress,
-    ImportSelection, ImportStage, JobStarted, MacMessages, MacMessagesState, SourceSessionInfo,
-    SourceSpec, path_string,
+    ImportSelection, ImportStage, JobStarted, MacMessages, MacMessagesState, RecordingImportCounts,
+    SourceSessionInfo, SourceSpec, path_string,
 };
 use crate::util::{TOOL_NAME, TOOL_VERSION, host_description, lock, parse_tz, safe_file_name};
 
@@ -179,6 +179,8 @@ fn found_backup(b: &BackupSummary) -> FoundBackup {
 pub struct Session {
     prepared: Prepared,
     threads: Option<Vec<ThreadSummary>>,
+    /// Voice Memos found in a backup (read when it was opened).
+    pub(crate) voice_memos: Option<ingest_recordings::VoiceMemosFound>,
     // Declared last so the folder is deleted after everything that reads from it.
     work: TempDir,
 }
@@ -339,7 +341,15 @@ impl Core {
                 (prepared, format!("Messages file \"{name}\""), None)
             }
         };
+        // Voice Memos are looked for once, when a backup opens (copies the small databases).
+        let voice_memos = prepared
+            .origin
+            .backup()
+            .and_then(|b| ingest_recordings::find_voice_memos(b, work.path(), tz).ok());
         let info = SourceSessionInfo {
+            voice_memos: voice_memos
+                .as_ref()
+                .map_or(0, |v| v.recordings.len() as u64),
             session: format!("src-{}", uuid::Uuid::new_v4().simple()),
             label,
             kind: prepared.record.source_kind.clone(),
@@ -354,6 +364,7 @@ impl Core {
         let session = Session {
             prepared,
             threads: None,
+            voice_memos,
             work,
         };
         self.keep_session(opened_in, &info.session, session)?;
@@ -379,7 +390,7 @@ impl Core {
         Ok(())
     }
 
-    fn session(&self, id: &str) -> ApiResult<Arc<Mutex<Session>>> {
+    pub(crate) fn session(&self, id: &str) -> ApiResult<Arc<Mutex<Session>>> {
         lock(&self.sessions)
             .get(id)
             .cloned()
@@ -466,11 +477,13 @@ impl Core {
                 Ok(summary) => ImportDone {
                     job: ctx.id.clone(),
                     summary: Some(summary),
+                    recordings: None,
                     error: None,
                 },
                 Err(err) => ImportDone {
                     job: ctx.id.clone(),
                     summary: None,
+                    recordings: None,
                     error: Some(err),
                 },
             };
@@ -492,8 +505,13 @@ impl Core {
         selection: ImportSelection,
     ) -> ApiResult<JobStarted> {
         self.with_vault(|_| Ok(()))?;
-        if selection.chat_guids.is_empty() && selection.handle_keys.is_empty() {
-            return Err(ApiError::invalid("Choose at least one conversation."));
+        if selection.chat_guids.is_empty()
+            && selection.handle_keys.is_empty()
+            && selection.recordings.is_empty()
+        {
+            return Err(ApiError::invalid(
+                "Choose at least one conversation or recording.",
+            ));
         }
         if let (Some(a), Some(b)) = (selection.since, selection.until)
             && a >= b
@@ -506,14 +524,16 @@ impl Core {
         self.start_job(JobKind::Import, move |core, ctx| {
             let result = run_import(core, ctx, &session, &selection);
             let done = match result {
-                Ok(summary) => ImportDone {
+                Ok((summary, recordings)) => ImportDone {
                     job: ctx.id.clone(),
                     summary: Some(summary),
+                    recordings,
                     error: None,
                 },
                 Err(err) => ImportDone {
                     job: ctx.id.clone(),
                     summary: None,
+                    recordings: None,
                     error: Some(err),
                 },
             };
@@ -565,24 +585,160 @@ fn run_import(
     ctx: &JobCtx,
     session: &Mutex<Session>,
     selection: &ImportSelection,
-) -> ApiResult<vault_core::ImportSummary> {
+) -> ApiResult<(vault_core::ImportSummary, Option<RecordingImportCounts>)> {
     import_progress(core, ctx, ImportStage::Opening, 0, 1);
     let mut s = lock(session);
     let tz = parse_tz(&core.settings().default_timezone).unwrap_or(chrono_tz::UTC);
     let ingest_dir = s.work().join(format!("ingest-{}", ctx.id));
-    let result = read_selection(core, ctx, &mut s, selection, tz, &ingest_dir);
-    let extractions = match result {
-        Ok(x) => x,
-        Err(e) => {
-            let _ = fs::remove_dir_all(&ingest_dir);
-            return Err(e);
-        }
-    };
-    let saved = save_extractions(core, ctx, &extractions);
-    // The decrypted attachment copies are in the vault (encrypted) now, or the import failed:
-    // either way they go.
+    let messages_chosen = !selection.chat_guids.is_empty() || !selection.handle_keys.is_empty();
+    let result = (|| {
+        let summary = if messages_chosen {
+            let extractions = read_selection(core, ctx, &mut s, selection, tz, &ingest_dir)?;
+            Some(save_extractions(core, ctx, &extractions)?)
+        } else {
+            None
+        };
+        let recordings = if selection.recordings.is_empty() {
+            None
+        } else {
+            Some(copy_voice_memos(
+                core,
+                ctx,
+                &s,
+                &selection.recordings,
+                &ingest_dir.join("recordings"),
+            )?)
+        };
+        let summary = match (summary, &recordings) {
+            (Some(sum), _) => sum,
+            (None, Some((record_id, _))) => vault_core::ImportSummary {
+                record_id: record_id.clone(),
+                record_added: true,
+                ..Default::default()
+            },
+            (None, None) => return Err(ApiError::internal("Nothing was chosen.")),
+        };
+        Ok((summary, recordings.map(|(_, c)| c)))
+    })();
+    // The decrypted copies are in the vault (encrypted) now, or the import failed: either
+    // way they go.
     let _ = fs::remove_dir_all(&ingest_dir);
-    saved
+    result
+}
+
+/// Copies the chosen Voice Memos out of the backup into the case (one custody record),
+/// after the messages. Returns the record id and the counts.
+fn copy_voice_memos(
+    core: &Core,
+    ctx: &JobCtx,
+    s: &Session,
+    keys: &[String],
+    dir: &Path,
+) -> ApiResult<(String, RecordingImportCounts)> {
+    let (Some(found), Some(backup)) = (s.voice_memos.as_ref(), s.prepared.origin.backup()) else {
+        return Err(ApiError::not_found(
+            "This source has no Voice Memos recordings. Choose the source again.",
+        ));
+    };
+    let chosen: Vec<&ingest_recordings::FoundVoiceMemo> = found
+        .recordings
+        .iter()
+        .filter(|m| keys.contains(&m.key))
+        .collect();
+    if chosen.len() < keys.len() {
+        return Err(ApiError::not_found(
+            "One of the chosen recordings is not in this backup any more. Choose the source \
+             again.",
+        ));
+    }
+    fs::create_dir_all(dir).map_err(|e| ApiError::io("create a work folder", &e))?;
+    let total = chosen.len() as u64;
+    let mut items = Vec::new();
+    let mut hashes = found.database_hashes.clone();
+    let mut notes = Vec::new();
+    for (i, m) in chosen.iter().enumerate() {
+        if ctx.cancelled() {
+            return Err(stopped());
+        }
+        core.emit(
+            "import-progress",
+            &ImportProgress {
+                job: ctx.id.clone(),
+                stage: ImportStage::CopyingRecordings,
+                done: i as u64,
+                total,
+                message: Some(format!("Copying Voice Memos: {} of {total}", i + 1)),
+            },
+        );
+        let name = m
+            .entry
+            .relative_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&m.entry.relative_path)
+            .to_string();
+        let dest = dir.join(format!("{i}-{}", safe_file_name(&name)));
+        let h = match ingest_recordings::extract_voice_memo(backup, m, &dest) {
+            Ok(h) => h,
+            Err(e) => {
+                notes.push(format!(
+                    "Voice Memos recording \"{}\" could not be copied: {e}.",
+                    m.title
+                ));
+                continue;
+            }
+        };
+        let mut time_note = m.time.note.clone();
+        if m.recently_deleted {
+            time_note = Some(match time_note {
+                Some(n) => format!("{n}. In Recently Deleted on the phone"),
+                None => "In Recently Deleted on the phone".into(),
+            });
+        }
+        items.push(vault_core::NewRecording {
+            sha256: h.sha256.clone(),
+            extension: name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()),
+            file_name: name,
+            size_bytes: h.size_bytes,
+            origin: vault_core::RecordingOrigin::VoiceMemos,
+            title: m.title.clone(),
+            recorded_utc: m.time.utc,
+            time_source: m.time.source.as_str().to_string(),
+            time_note,
+            needs_time_check: m.time.needs_check,
+            duration_ms: m.duration_ms,
+            recently_deleted: m.recently_deleted,
+            source_row_json: m.source_row_json.clone(),
+            bytes_path: dest,
+            source_path: m.key.clone(),
+        });
+        hashes.push(h);
+    }
+    import_progress(core, ctx, ImportStage::CopyingRecordings, total, total);
+    let mut record = s.prepared.record.clone();
+    record.id = uuid::Uuid::new_v4().to_string();
+    record.extracted_at_utc = Utc::now();
+    record.source_files.extend(hashes);
+    record.selection = Some(format!(
+        "{} from Voice Memos",
+        crate::util::plural(items.len() as u64, "recording", "recordings")
+    ));
+    record.notes.extend(notes);
+    if found.listed_not_in_backup > 0 {
+        record.notes.push(format!(
+            "{} listed in Voice Memos on the phone, but their sound is not in this backup.",
+            crate::util::plural(found.listed_not_in_backup, "recording is", "recordings are")
+        ));
+    }
+    let saved = core.with_vault_mut(|open| Ok(open.vault.import_recordings(&record, &items)?))?;
+    Ok((
+        saved.record_id,
+        RecordingImportCounts {
+            added: saved.added.len() as u64,
+            already_present: saved.already_present,
+            listed_not_in_backup: found.listed_not_in_backup,
+        },
+    ))
 }
 
 /// Reads the chosen Messages conversations and each WhatsApp app's chosen chats, one
@@ -1126,7 +1282,7 @@ fn mac_address_book() -> Option<PathBuf> {
 }
 
 /// A new custody record for this source.
-fn new_record(
+pub(crate) fn new_record(
     source_kind: SourceKind,
     source_path: &Path,
     device: Option<DeviceInfo>,
@@ -1282,6 +1438,7 @@ mod tests {
                 whatsapp: Vec::new(),
             },
             threads: None,
+            voice_memos: None,
             work,
         };
         let dir = session.work().to_path_buf();

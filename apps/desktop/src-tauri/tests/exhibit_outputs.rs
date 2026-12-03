@@ -143,6 +143,8 @@ fn spec(out: &Path, label: &str) -> ExportSpec {
         chronology_xlsx: true,
         chronology_private_notes: false,
         print_tag_names: true,
+        recording_ids: Vec::new(),
+        include_recording_audio: true,
     }
 }
 
@@ -239,7 +241,7 @@ fn exhibit_carries_transcripts_stamped_copies_and_lists_of_events() {
     // The custody record lists the transcript and says it is printed.
     let custody: Value =
         serde_json::from_slice(&fs::read(dir.join(CUSTODY_FILE)).expect("custody")).expect("json");
-    assert_eq!(custody["format_version"], 3);
+    assert_eq!(custody["format_version"], 4);
     let transcripts = custody["transcripts"].as_array().expect("transcripts");
     assert_eq!(transcripts.len(), 1);
     let t = &transcripts[0];

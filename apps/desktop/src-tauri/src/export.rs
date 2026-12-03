@@ -193,6 +193,79 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
             ))
     });
 
+    // Recordings, in shown-time order (no time last), numbered R-1, R-2, ...
+    let mut recs: Vec<vault_core::Recording> = Vec::new();
+    let mut rec_seen = HashSet::new();
+    for id in &spec.recording_ids {
+        if !rec_seen.insert(id.as_str()) {
+            continue;
+        }
+        recs.push(vault.recording(id).map_err(|_| {
+            ApiError::not_found(
+                "One of the chosen recordings is no longer in this case. Go back and choose \
+                 again.",
+            )
+        })?);
+    }
+    recs.sort_by(|a, b| {
+        (a.shown_utc().is_none(), a.shown_utc(), &a.title, &a.id).cmp(&(
+            b.shown_utc().is_none(),
+            b.shown_utc(),
+            &b.title,
+            &b.id,
+        ))
+    });
+    let person_names: BTreeMap<String, String> = vault
+        .handles()?
+        .into_iter()
+        .map(|h| {
+            let name = h
+                .display_name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| h.raw.clone());
+            (h.key, name)
+        })
+        .collect();
+    let all_records = vault.extraction_records()?;
+    let mut taken_names = HashSet::new();
+    let mut recordings = Vec::new();
+    let mut stale_recordings = 0u64;
+    let mut recording_audio_bytes = 0u64;
+    for (i, r) in recs.into_iter().enumerate() {
+        let turns = vault.recording_turns(&r.id)?;
+        if turns.as_ref().is_some_and(|t| t.stale) {
+            stale_recordings += 1;
+        }
+        let separation_ids = vault
+            .separation(&r.id)?
+            .filter(|(_, m)| !m.stale)
+            .map(|(_, m)| m.ids);
+        let device = all_records
+            .iter()
+            .find(|x| x.id == r.first_record_id)
+            .and_then(|x| x.device.as_ref())
+            .and_then(|d| d.device_name.clone());
+        let audio_file_in_exhibit = spec.include_recording_audio.then(|| {
+            recording_audio_bytes += r.size_bytes;
+            export_engine::recording_audio_name(i + 1, &r.file_name, &mut taken_names)
+        });
+        recordings.push(export_engine::RecordingExhibit {
+            source_words: export_engine::recording_source_words(&r, device.as_deref()),
+            source_record_id: r.first_record_id.clone(),
+            source_paths: vault
+                .recording_sources(&r.id)?
+                .into_iter()
+                .map(|(_, p)| p)
+                .collect(),
+            turns,
+            person_names: person_names.clone(),
+            audio_file_in_exhibit,
+            separation_ids,
+            recording: r,
+        });
+    }
+
     let messages: Vec<_> = selected.iter().map(|s| s.message.clone()).collect();
     let attachments = vault.attachments_for(&messages)?;
     let chat_guids: BTreeSet<&str> = messages
@@ -257,7 +330,14 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
     let last_utc: Option<DateTime<Utc>> = dated.max();
 
     let mut warnings = Vec::new();
-    if messages.is_empty() && documents.is_empty() {
+    if stale_recordings > 0 {
+        warnings.push(format!(
+            "{} Who is speaking? again (they were listened to again), so their speaker labels \
+             are left out.",
+            plural(stale_recordings, "recording needs", "recordings need")
+        ));
+    }
+    if messages.is_empty() && documents.is_empty() && recordings.is_empty() {
         warnings.push("Nothing matches these choices yet.".to_string());
     } else if wants_messages && messages.is_empty() {
         warnings.push(
@@ -371,6 +451,8 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
         last_utc,
         bates_prefix: format!("EX-{}-", spec.exhibit_label.trim()),
         warnings,
+        recordings: recordings.len() as u64,
+        recording_audio_bytes,
     };
     let records = vault.extraction_records()?;
     let transcripts = transcripts_from_vault(vault, &attachments)?;
@@ -387,7 +469,11 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
     };
     Ok(Gathered {
         input,
-        extras: ExhibitExtras { packet, documents },
+        extras: ExhibitExtras {
+            packet,
+            documents,
+            recordings,
+        },
         preview,
         description,
         default_title,
@@ -620,7 +706,7 @@ fn run_export(core: &Core, ctx: &JobCtx, spec: &ExportSpec, out: &Path) -> ApiRe
         default_title,
         ..
     } = gathered;
-    if input.messages.is_empty() && extras.documents.is_empty() {
+    if input.messages.is_empty() && extras.documents.is_empty() && extras.recordings.is_empty() {
         return Err(ApiError::invalid(
             "Nothing matches these choices, so there is nothing to put in the exhibit.",
         ));
@@ -816,6 +902,54 @@ fn write_files(
                 "Copying documents",
             );
         }
+    }
+
+    // Recordings' audio files, byte for byte, checked against their SHA-256 on the way out.
+    let audio: Vec<&export_engine::RecordingExhibit> = extras
+        .recordings
+        .iter()
+        .filter(|r| r.audio_file_in_exhibit.is_some())
+        .collect();
+    if !audio.is_empty() {
+        fs::create_dir(dir.join("recordings"))
+            .map_err(|e| ApiError::io("create the recordings folder", &e))?;
+    }
+    for r in audio {
+        if ctx.cancelled() {
+            return Err(no_files());
+        }
+        let Some(rel) = &r.audio_file_in_exhibit else {
+            continue;
+        };
+        let bytes = match core.with_vault(|open| Ok(open.vault.read_blob(&r.recording.sha256))) {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(_)) => {
+                return Err(ApiError::internal(format!(
+                    "The stored copy of the recording \"{}\" could not be read, so the \
+                     exhibit was not saved. Use \"Check this case\" in Settings.",
+                    r.recording.title
+                )));
+            }
+            Err(_) => {
+                return Err(ApiError::new(
+                    ErrorCode::NoCaseOpen,
+                    "The case locked while the exhibit was being saved. Unlock it and try \
+                     again.",
+                ));
+            }
+        };
+        if sha256_bytes(&bytes) != r.recording.sha256 {
+            return Err(ApiError::internal(format!(
+                "The stored copy of the recording \"{}\" does not match its SHA-256, so the \
+                 exhibit was not saved. Use \"Check this case\" in Settings.",
+                r.recording.title
+            )));
+        }
+        let path = rel
+            .split('/')
+            .fold(dir.to_path_buf(), |p, part| p.join(part));
+        write_new(&path, &bytes).map_err(|e| ApiError::io("save a recording's audio file", &e))?;
+        sum_names.push((rel.clone(), ExportFileKind::RecordingAudio));
     }
 
     // Copies with the page numbers the court uses, numbered on from the PDF's last page.

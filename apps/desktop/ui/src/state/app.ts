@@ -11,10 +11,12 @@ export type CaseScreen =
   | "exhibit"
   | "timeline"
   | "ask"
-  | "settings";
+  | "settings"
+  /** One recording's page (not a step or a tool: opened from the others). */
+  | "recording";
 
 /** Every case screen (the mock's `?screen=` accepts these). */
-export const CASE_SCREENS: readonly CaseScreen[] = ["home", "import", "documents", "overnight", "review", "exhibit", "timeline", "ask", "settings"];
+export const CASE_SCREENS: readonly CaseScreen[] = ["home", "import", "documents", "overnight", "review", "exhibit", "timeline", "ask", "settings", "recording"];
 
 /** What the Open screen says after the case locked, by reason. */
 export function lockNotice(reason: LockReason): string {

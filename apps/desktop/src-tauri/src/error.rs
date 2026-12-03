@@ -37,6 +37,18 @@ pub enum ErrorCode {
     Io,
     /// Anything else.
     Internal,
+    /// A recording is longer than 3 hours (or over 1 GiB), so it is not listened to.
+    TooLong,
+    /// The files that tell voices apart are not on this computer.
+    SpeakersMissing,
+    /// The speech files are not on this computer.
+    ModelMissing,
+    /// A file is not audio this app can read.
+    UnsupportedAudio,
+    /// A recording could not be decoded (damaged).
+    Decode,
+    /// The case is locked.
+    Locked,
 }
 
 /// A command failure: a code for the UI's logic and a sentence for the person.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recordings-listen"
+description = "Enables the recordings_listen command without any pre-configured scope."
+commands.allow = ["recordings_listen"]
+
+[[permission]]
+identifier = "deny-recordings-listen"
+description = "Denies the recordings_listen command without any pre-configured scope."
+commands.deny = ["recordings_listen"]

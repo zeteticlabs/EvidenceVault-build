@@ -263,7 +263,13 @@ pub(crate) fn evidence_needs_safety(evidence: &Evidence, starter: Option<&str>) 
             let t = i.text.to_lowercase();
             CHILD_HARM_STEMS.iter().any(|s| t.contains(s))
         });
-    threats || wellbeing
+    // A danger cue in any item shown (recording turns and messages alike): recording turns
+    // are never tagged before a Patterns tap, so the tag-based route never fires for them.
+    let cue = evidence
+        .items
+        .iter()
+        .any(|i| case_assistant::safety::danger_cue(&i.text));
+    threats || wellbeing || cue
 }
 
 /// Plain words for a `local-llm` error.
@@ -874,6 +880,32 @@ mod tests {
         assert!(!evidence_needs_safety(&ev, None));
         ev.header_facts
             .push("Included items you tagged: Threats / Harassment.".into());
+        assert!(evidence_needs_safety(&ev, None));
+    }
+
+    /// docs/RECORDINGS.md section 5.1: a recording turn saying "I will hurt you" shows the
+    /// safety box even when the model's answer does not.
+    #[test]
+    fn a_danger_cue_in_a_recording_turn_turns_the_safety_box_on() {
+        let turn = |text: &str| case_assistant::EvidenceItem {
+            label: "S1".into(),
+            item_id: "rec-1@1000-4000".into(),
+            kind: case_assistant::EvidenceKind::Recording,
+            service: None,
+            when_utc: None,
+            who: "Voice 2 (not confirmed)".into(),
+            to: None,
+            text: format!("{} {text}", case_assistant::RECORDING_LABEL),
+            line: String::new(),
+            transcript: Some(text.into()),
+            recording_id: Some("rec-1".into()),
+            offset_ms: Some(1000),
+            speaker_confirmed: Some(false),
+        };
+        let mut ev = Evidence::default();
+        ev.items.push(turn("See you at six on Sunday."));
+        assert!(!evidence_needs_safety(&ev, None));
+        ev.items.push(turn("I will hurt you if you take them."));
         assert!(evidence_needs_safety(&ev, None));
     }
 

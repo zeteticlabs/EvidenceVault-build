@@ -28,9 +28,9 @@ use case_review::prompt::{
     QUESTION_TEMPERATURE,
 };
 use case_review::{
-    AssembleInput, Batch, CaseText, DEFAULT_SPEED, DocItem, MonthInput, MonthPlan, WorkLeft,
-    assemble, batch_count, check_batch, estimate, month_label, month_system_prompt, plan_months,
-    render_items, time_left, work_seconds,
+    AssembleInput, Batch, CaseText, DEFAULT_SPEED, DocItem, MonthInput, MonthPlan, RecordingText,
+    RecordingTurnText, ReviewRecordings, WorkLeft, assemble, batch_count, check_batch, estimate,
+    month_label, month_system_prompt, plan_months, render_items, time_left, work_seconds,
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
@@ -455,6 +455,71 @@ struct CaseRead {
     audio: Vec<AudioNote>,
     audio_needing: Vec<AudioAttachment>,
     runs: Vec<ReviewRun>,
+    /// Every recording's turns for the month pass (with or without a recorded time).
+    recordings: Vec<RecordingText>,
+    /// Every recording's saved transcript text (dated or not), for the safety check.
+    recording_transcripts: Vec<String>,
+    /// Recordings with no transcript yet.
+    recordings_needing_transcript: Vec<vault_core::Recording>,
+    /// Recordings with no transcript, or no current speaker separation.
+    recordings_needing_any: Vec<vault_core::Recording>,
+    /// All recordings in the case.
+    recording_count: u64,
+    /// Recordings needing listening that already hold her "Who is speaking?" choices.
+    recordings_named: std::collections::HashSet<String>,
+}
+
+/// The recordings' turns as the month pass reads them: confirmed names only, `may_flag` for
+/// her and the people in the case.
+fn recording_texts(
+    vault: &Vault,
+    names: &HashMap<String, String>,
+) -> ApiResult<(Vec<RecordingText>, Vec<String>)> {
+    let mut texts = Vec::new();
+    let mut transcripts = Vec::new();
+    for r in vault.recordings()? {
+        let Some(rt) = vault.recording_turns(&r.id)? else {
+            continue;
+        };
+        transcripts.push(rt.transcript.text.clone());
+        let turns = rt
+            .turns
+            .iter()
+            .map(|t| {
+                let (who, confirmed) = case_assistant::voice_name(t, |k| {
+                    names.get(k).cloned().unwrap_or_else(|| k.to_string())
+                });
+                let may_flag = matches!(
+                    t.decision.as_ref().map(|d| &d.choice),
+                    Some(vault_core::SpeakerChoice::Me | vault_core::SpeakerChoice::Person { .. })
+                );
+                RecordingTurnText {
+                    voice: t.voice,
+                    who: confirmed.then_some(who),
+                    may_flag,
+                    offset_ms: t.start_ms,
+                    end_ms: t.end_ms,
+                    text: t.text.clone(),
+                }
+            })
+            .collect();
+        texts.push(RecordingText {
+            id: r.id.clone(),
+            shown_utc: r.shown_utc(),
+            title: r.title.clone(),
+            separation_sha256: rt.separation_sha256.map(|s| s.0),
+            turns,
+        });
+    }
+    Ok((texts, transcripts))
+}
+
+/// Minutes of a recording, rounded up (its length as read, else a guess from its size).
+fn recording_minutes(r: &vault_core::Recording) -> f64 {
+    match r.duration_ms {
+        Some(ms) => (ms as f64 / 60_000.0).ceil(),
+        None => guess_minutes(Some(&r.file_name), Some(r.size_bytes)),
+    }
 }
 
 impl CaseRead {
@@ -495,6 +560,15 @@ impl CaseRead {
                 })
             })
             .collect();
+        let (recordings, recording_transcripts) = recording_texts(vault, &names)?;
+        let recordings_needing_any =
+            vault.recordings_needing_listening(transcribe::PARAKEET_V3_INT8.id, true)?;
+        let mut recordings_named = std::collections::HashSet::new();
+        for r in &recordings_needing_any {
+            if !vault.speaker_decisions(&r.id)?.is_empty() {
+                recordings_named.insert(r.id.clone());
+            }
+        }
         Ok(CaseRead {
             tz,
             messages: vault.review_messages()?,
@@ -505,7 +579,24 @@ impl CaseRead {
             audio: vault.audio_notes()?,
             audio_needing: vault.attachments_needing_transcripts()?,
             runs: vault.review_runs()?,
+            recordings,
+            recording_transcripts,
+            recordings_needing_transcript: vault
+                .recordings_needing_listening(transcribe::PARAKEET_V3_INT8.id, false)?,
+            recordings_needing_any,
+            recording_count: vault.recordings()?.len() as u64,
+            recordings_named,
         })
+    }
+
+    /// The recordings stage 3 listens to: those without a transcript, and (when the speaker
+    /// files are here) those without a current speaker separation.
+    fn recordings_to_listen(&self, speakers: bool) -> &[vault_core::Recording] {
+        if speakers {
+            &self.recordings_needing_any
+        } else {
+            &self.recordings_needing_transcript
+        }
     }
 
     fn months(&self) -> Vec<MonthPlan> {
@@ -513,6 +604,7 @@ impl CaseRead {
             messages: &self.messages,
             names: &self.names,
             documents: &self.documents,
+            recordings: &self.recordings,
             tz: self.tz,
         })
     }
@@ -619,6 +711,8 @@ fn plan_from(
         .iter()
         .map(|d| u64::from(d.page_count.unwrap_or(1).clamp(1, MAX_OCR_PAGES)))
         .sum();
+    let speakers = core.speakers_present();
+    let to_listen = read.recordings_to_listen(speakers);
     let counts = OvernightCounts {
         messages: read.messages.len() as u64,
         months: months.len() as u64,
@@ -637,6 +731,29 @@ fn plan_from(
         } else {
             0
         },
+        recordings: read.recording_count,
+        recordings_to_listen: if speakers {
+            read.recordings_needing_any.len() as u64
+        } else {
+            read.recordings_needing_transcript.len() as u64
+        },
+        recording_minutes: read
+            .recordings_needing_transcript
+            .iter()
+            .map(recording_minutes)
+            .sum::<f64>() as u64,
+        separate_minutes: if speakers {
+            read.recordings_needing_any
+                .iter()
+                .map(recording_minutes)
+                .sum::<f64>() as u64
+        } else {
+            0
+        },
+        recordings_relisten_named: to_listen
+            .iter()
+            .filter(|r| read.recordings_named.contains(&r.id))
+            .count() as u64,
     };
     let reason = assistant.as_ref().err().cloned();
 
@@ -646,7 +763,10 @@ fn plan_from(
     {
         files += 1;
     }
-    if !read.audio_needing.is_empty() && !speech.present {
+    if (!read.audio_needing.is_empty() || !to_listen.is_empty()) && !speech.present {
+        files += 1;
+    }
+    if !to_listen.is_empty() && speech.present && !speakers {
         files += 1;
     }
     let speed_unit = u64::from(!speed_known && ai);
@@ -690,25 +810,29 @@ fn plan_from(
             None,
         )
     };
-    let voice = if read.audio.is_empty() {
+    let voice = if read.audio.is_empty() && read.recording_count == 0 {
         stage(
             OvernightStageId::VoiceNotes,
             StageState::Skipped,
             0,
-            Some("No voice notes in your case".into()),
+            Some("No voice notes or recordings in your case".into()),
         )
-    } else if read.audio_needing.is_empty() {
+    } else if read.audio_needing.is_empty() && to_listen.is_empty() {
         stage(
             OvernightStageId::VoiceNotes,
             StageState::Skipped,
             0,
-            Some("All voice notes already listened to".into()),
+            Some(if read.recording_count == 0 {
+                "All voice notes already listened to".into()
+            } else {
+                "All voice notes and recordings already listened to".into()
+            }),
         )
     } else {
         stage(
             OvernightStageId::VoiceNotes,
             StageState::Later,
-            read.audio_needing.len() as u64,
+            (read.audio_needing.len() + to_listen.len()) as u64,
             None,
         )
     };
@@ -1398,7 +1522,10 @@ fn case_has_danger_cue(read: &CaseRead) -> bool {
             || m.transcripts
                 .iter()
                 .any(|(_, t)| case_assistant::safety::danger_cue(t))
-    })
+    }) || read
+        .recording_transcripts
+        .iter()
+        .any(|t| case_assistant::safety::danger_cue(t))
 }
 
 fn sender_name(m: &ReviewMessage, names: &HashMap<String, String>) -> String {
@@ -1644,11 +1771,58 @@ fn build_review(vault: &Vault, read: &CaseRead, run: &ReviewRun) -> ApiResult<Mo
             items,
             notice: vault_core::TRANSCRIPT_NOTICE.to_string(),
         },
+        recordings: review_recordings(
+            vault,
+            units_failed_recordings(&units_of_run(vault, &run.id)?),
+        )?,
         checks,
         left_out,
         stopped_early,
         case_safety: case_has_danger_cue(read),
     }))
+}
+
+/// Ids of recordings whose `recording:<id>` unit failed in this run.
+fn units_failed_recordings(units: &[ReviewUnit]) -> Vec<String> {
+    units
+        .iter()
+        .filter(|u| u.state == UnitState::Failed)
+        .filter_map(|u| u.unit_key.strip_prefix("recording:").map(str::to_string))
+        .collect()
+}
+
+/// The units saved for run `run_id`.
+fn units_of_run(vault: &Vault, run_id: &str) -> ApiResult<Vec<ReviewUnit>> {
+    Ok(vault.review_units(run_id)?)
+}
+
+/// The review's "Recorded conversations" section: how many were listened to, the ones
+/// waiting for "Who is speaking?", the ones that failed, and the ones with no date.
+fn review_recordings(vault: &Vault, failed: Vec<String>) -> ApiResult<ReviewRecordings> {
+    let mut out = ReviewRecordings::default();
+    for r in vault.recordings()? {
+        let reference = case_review::RecordingRef {
+            id: r.id.clone(),
+            title: r.title.clone(),
+            shown_utc: r.shown_utc(),
+            duration_ms: r.duration_ms,
+        };
+        if failed.contains(&r.id) {
+            out.failed.push(reference.clone());
+        }
+        let Some(rt) = vault.recording_turns(&r.id)? else {
+            continue;
+        };
+        out.listened += 1;
+        if r.shown_utc().is_none() {
+            out.no_date.push(reference.clone());
+        }
+        let waiting = rt.separated && rt.turns.iter().any(|t| t.voice > 0 && t.decision.is_none());
+        if waiting {
+            out.awaiting_names.push(reference);
+        }
+    }
+    Ok(out)
 }
 
 /// True when the stage `stage` (`OvernightStageId::as_str`) saved a unit of work in this run
@@ -2474,6 +2648,26 @@ impl Runner<'_> {
                 &mut stages,
             );
         }
+        let speakers = self.core.speakers_present();
+        for (i, r) in read.recordings_to_listen(speakers).iter().enumerate() {
+            let load = if i == 0 && read.audio_needing.is_empty() {
+                s.speech_load_s
+            } else {
+                0.0
+            };
+            let per = s.s_per_audio_minute
+                + if speakers {
+                    s.s_per_separate_minute
+                } else {
+                    0.0
+                };
+            add(
+                OvernightStageId::VoiceNotes,
+                load + recording_minutes(r) * per,
+                self.done.contains(&format!("recording:{}", r.id)),
+                &mut stages,
+            );
+        }
         if planned.assistant.is_ok() {
             let per_q = work_seconds(
                 &WorkLeft {
@@ -2571,7 +2765,13 @@ impl Runner<'_> {
             }
         }
         let speech = self.engines.speech(self.core);
-        if !read.audio_needing.is_empty() && !speech.present {
+        // Recordings without a transcript or a speaker separation want the speech files and
+        // the speaker files (one download fetches whatever is missing).
+        let recordings_waiting = !read.recordings_needing_any.is_empty();
+        let speakers_missing = recordings_waiting && !self.core.speakers_present();
+        if ((!read.audio_needing.is_empty() || recordings_waiting) && !speech.present)
+            || speakers_missing
+        {
             any = true;
             self.set_stage(id, StageState::Now, None);
             if let Err(e) = self.download(
@@ -2853,7 +3053,10 @@ impl Runner<'_> {
 
     fn voice_notes(&mut self, read: &CaseRead) -> Step<()> {
         let id = OvernightStageId::VoiceNotes;
-        if read.audio_needing.is_empty() {
+        let speakers_here = self.core.speakers_present();
+        let recordings: Vec<vault_core::Recording> =
+            read.recordings_to_listen(speakers_here).to_vec();
+        if read.audio_needing.is_empty() && recordings.is_empty() {
             return Ok(());
         }
         if let Some(reason) = self.speech_skip.clone() {
@@ -2865,10 +3068,13 @@ impl Runner<'_> {
         self.set_stage(id, StageState::Now, None);
         // The same list, listening and saving as `transcribe_run` (docs/OVERNIGHT.md section 9,
         // integration join 2); only the save also writes this run's checkpoint row.
-        let notes = self
-            .core
-            .voice_notes_pending()
-            .map_err(|e| self.vault_err(e))?;
+        let notes = if read.audio_needing.is_empty() {
+            Vec::new()
+        } else {
+            self.core
+                .voice_notes_pending()
+                .map_err(|e| self.vault_err(e))?
+        };
         let n = notes.len();
         let mut speech: Option<Arc<dyn SpeechModel>> = None;
         let mut ok = 0u64;
@@ -2983,12 +3189,158 @@ impl Runner<'_> {
             }
             self.end_unit(id);
         }
+        // Recordings: one unit each, `recording:<id>` (transcript and speaker separation saved
+        // together, docs/RECORDINGS.md section 4.7).
+        let m = recordings.len();
+        let mut rec_ok = 0u64;
+        let mut separator: Option<Option<Arc<dyn crate::recordings::SpeakerEngine>>> = None;
+        for (i, r) in recordings.iter().enumerate() {
+            let key = format!("recording:{}", r.id);
+            if self.done.contains(&key) {
+                rec_ok += 1;
+                continue;
+            }
+            self.check()?;
+            if !self.attempt(&key, id, "this recording")? {
+                continue;
+            }
+            let load = if speech.is_none() {
+                self.speed.speech_load_s
+            } else {
+                0.0
+            };
+            let per = self.speed.s_per_audio_minute
+                + if speakers_here {
+                    self.speed.s_per_separate_minute
+                } else {
+                    0.0
+                };
+            self.begin_unit(
+                id,
+                load + recording_minutes(r) * per,
+                crate::recordings::listen_words(crate::recordings::ListenPhase::Listening, i, m),
+            );
+            let started = Instant::now();
+            let model = match &speech {
+                Some(m) => Arc::clone(m),
+                None => match self.load_speech()? {
+                    Ok(m) => {
+                        speech = Some(Arc::clone(&m));
+                        m
+                    }
+                    Err(reason) => {
+                        self.end_unit(id);
+                        self.morning_note(
+                            "The app couldn't listen to recordings on this computer, so they \
+                             were skipped. The other steps went ahead."
+                                .into(),
+                        );
+                        return self.note_skip(id, &reason);
+                    }
+                },
+            };
+            if separator.is_none() {
+                separator = Some(match self.core.load_speaker_engine() {
+                    Ok(s) => s,
+                    Err(_) => {
+                        self.morning_note(
+                            "The files that tell voices apart could not be opened, so the \
+                             recordings were listened to without telling the voices apart."
+                                .into(),
+                        );
+                        None
+                    }
+                });
+            }
+            let sep_engine = separator.clone().flatten();
+            let run = self.run_id.clone();
+            let unit_key = key.clone();
+            let mut save =
+                |v: &mut Vault,
+                 rec: &vault_core::Recording,
+                 t: &Transcript,
+                 sep: Option<(&vault_core::SpeakerSeparation, &vault_core::SeparationIds)>|
+                 -> ApiResult<()> {
+                    v.save_listening(&rec.id, t, sep)?;
+                    v.save_unit(
+                        &run,
+                        &UnitSave {
+                            unit_key: unit_key.clone(),
+                            stage: id.as_str().to_string(),
+                            state: UnitState::Done,
+                            detail: None,
+                            ms: started.elapsed().as_millis() as u64,
+                            rows: Vec::new(),
+                        },
+                    )?;
+                    Ok(())
+                };
+            let mut on_phase = |phase: crate::recordings::ListenPhase| {
+                if phase == crate::recordings::ListenPhase::Separating {
+                    lock(&self.tracker).activity = crate::recordings::listen_words(phase, i, m);
+                    self.emit_now();
+                }
+            };
+            let result = self.core.listen_recording(
+                model.as_ref(),
+                sep_engine.as_deref(),
+                r,
+                &self.ctx.cancel,
+                &mut on_phase,
+                &mut save,
+            );
+            if let Some(stop) = self.stopped() {
+                return Err(stop);
+            }
+            let ms = started.elapsed().as_millis() as u64;
+            match result {
+                Ok(Ok(_)) => {
+                    rec_ok += 1;
+                    self.done.insert(key);
+                }
+                Ok(Err(failure)) => {
+                    self.save_simple(
+                        key,
+                        id,
+                        UnitState::Failed,
+                        Some(failure.reason),
+                        ms,
+                        Vec::new(),
+                    )?;
+                }
+                Err(e) if e.code == ErrorCode::Cancelled => {
+                    return Err(self.stopped().unwrap_or(Stop::Paused(None)));
+                }
+                Err(e) if self.locked() || e.code == ErrorCode::NoCaseOpen => {
+                    return Err(Stop::Locked);
+                }
+                Err(e) => {
+                    self.end_unit(id);
+                    self.morning_note(
+                        "Listening to recordings stopped partway, so some were skipped. The \
+                         other steps went ahead."
+                            .into(),
+                    );
+                    return self.note_skip(
+                        id,
+                        &format!(
+                            "Listening to recordings stopped on this computer ({}). The other \
+                             steps went ahead.",
+                            lower_first(&e.message)
+                        ),
+                    );
+                }
+            }
+            self.end_unit(id);
+        }
+        drop(separator);
         drop(speech);
-        self.set_stage(
-            id,
-            StageState::Done,
-            Some(format!("{ok} of {n} voice notes")),
-        );
+        let note = match (n, m) {
+            (_, 0) => format!("{ok} of {n} voice notes"),
+            (0, _) => format!("{rec_ok} of {m} recordings"),
+            _ => format!("{ok} of {n} voice notes, {rec_ok} of {m} recordings"),
+        };
+        self.set_stage(id, StageState::Done, Some(note));
         Ok(())
     }
 
@@ -3433,6 +3785,12 @@ fn changes_of(r: &MorningReview) -> Vec<String> {
         out.push(format!(
             "Listened to {}",
             plural(r.voice_notes.transcribed, "voice note", "voice notes")
+        ));
+    }
+    if r.recordings.listened > 0 {
+        out.push(format!(
+            "Listened to {}",
+            plural(r.recordings.listened, "recording", "recordings")
         ));
     }
     if !r.answers.is_empty() {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-source-recordings"
+description = "Enables the source_recordings command without any pre-configured scope."
+commands.allow = ["source_recordings"]
+
+[[permission]]
+identifier = "deny-source-recordings"
+description = "Denies the source_recordings command without any pre-configured scope."
+commands.deny = ["source_recordings"]

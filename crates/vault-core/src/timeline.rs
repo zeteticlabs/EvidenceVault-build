@@ -21,6 +21,7 @@ use crate::documents::{DOCUMENT_COLUMNS, document_kind_labels};
 use crate::error::{Result, VaultError};
 use crate::model::{Document, DocumentKind, Message};
 use crate::query::{DOC_EFFECTIVE_DATE, DOC_FROM, DocumentFilter, MessageFilter, placeholders};
+use crate::recordings::{RECORDING_FROM, RECORDING_SHOWN, Recording};
 use crate::timefmt::fmt_ts;
 use crate::vault::{MESSAGE_COLUMNS, Vault};
 
@@ -47,6 +48,8 @@ pub enum ItemKind {
     Docx,
     /// Any other document.
     OtherDocument,
+    /// A recorded conversation.
+    Recording,
 }
 
 impl ItemKind {
@@ -88,6 +91,7 @@ impl ItemKind {
             ItemKind::Csv => "csv",
             ItemKind::Docx => "docx",
             ItemKind::OtherDocument => "other_document",
+            ItemKind::Recording => "recording",
         }
     }
 
@@ -95,6 +99,7 @@ impl ItemKind {
     pub fn from_label(label: &str) -> Option<ItemKind> {
         std::iter::once(ItemKind::Message)
             .chain(ItemKind::DOCUMENT_KINDS)
+            .chain(std::iter::once(ItemKind::Recording))
             .find(|k| k.label() == label)
     }
 }
@@ -150,22 +155,25 @@ pub struct TimelineQuery {
 pub enum TimelineItem {
     Message(Message),
     Document(Document),
+    Recording(Recording),
 }
 
 impl TimelineItem {
-    /// The message GUID or document id.
+    /// The message GUID, document id or recording id.
     pub fn id(&self) -> &str {
         match self {
             TimelineItem::Message(m) => &m.guid,
             TimelineItem::Document(d) => &d.id,
+            TimelineItem::Recording(r) => &r.id,
         }
     }
 
-    /// When the item happened (`None` for an undated document).
+    /// When the item happened (`None` for an undated document or recording).
     pub fn at_utc(&self) -> Option<DateTime<Utc>> {
         match self {
             TimelineItem::Message(m) => Some(m.sent_utc),
             TimelineItem::Document(d) => d.document_date_utc,
+            TimelineItem::Recording(r) => r.shown_utc(),
         }
     }
 }
@@ -347,10 +355,57 @@ fn timeline_union(q: &TimelineQuery) -> Option<(String, Vec<Value>)> {
             args.extend(a);
         }
     }
+    let want_recordings =
+        (q.kinds.is_empty() && !conversation_filter) || q.kinds.contains(&ItemKind::Recording);
+    if want_recordings && let Some((sql, a)) = recording_part(q, &tags) {
+        parts.push(sql);
+        args.extend(a);
+    }
     if parts.is_empty() {
         return None;
     }
     Some((parts.join(" UNION ALL "), args))
+}
+
+/// Recordings as `(undated, ts, 2, 0, rowid)` rows (her time when set, else as read); `None`
+/// when nothing can match. Text matches the title, the file name or the recording's machine
+/// transcript.
+fn recording_part(q: &TimelineQuery, tags: &[String]) -> Option<(String, Vec<Value>)> {
+    let mut sql = format!(
+        "SELECT CASE WHEN {RECORDING_SHOWN} IS NULL THEN 1 ELSE 0 END AS undated,
+                COALESCE({RECORDING_SHOWN}, '') AS ts, 2 AS src, 0 AS a, r.rowid AS b
+         FROM {RECORDING_FROM} WHERE 1 = 1"
+    );
+    let mut args = Vec::new();
+    if let Some(since) = &q.since {
+        sql.push_str(&format!(" AND {RECORDING_SHOWN} >= ?"));
+        args.push(Value::Text(fmt_ts(since)));
+    }
+    if let Some(until) = &q.until {
+        sql.push_str(&format!(" AND {RECORDING_SHOWN} < ?"));
+        args.push(Value::Text(fmt_ts(until)));
+    }
+    if !tags.is_empty() {
+        sql.push_str(&format!(
+            " AND r.id IN (SELECT message_guid FROM tags WHERE tag IN ({}))",
+            placeholders(tags.len())
+        ));
+        args.extend(tags.iter().cloned().map(Value::Text));
+    }
+    if let Some(text) = q.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        let like = format!("%{}%", text.to_lowercase());
+        let fts = crate::query::fts5_query_from_user(text)?;
+        sql.push_str(
+            " AND (instr(lower(r.title), lower(?)) > 0 OR lower(r.file_name) LIKE ?
+               OR r.sha256 IN (SELECT t.attachment_sha256 FROM transcripts t
+                  WHERE t.id IN (SELECT rowid FROM transcript_fts
+                                 WHERE transcript_fts MATCH ?)))",
+        );
+        args.push(Value::Text(text.to_string()));
+        args.push(Value::Text(like));
+        args.push(Value::Text(fts));
+    }
+    Some((sql, args))
 }
 
 impl Vault {
@@ -459,11 +514,15 @@ impl Vault {
         let transcript_matches = match q.text.as_deref() {
             Some(text) if !text.trim().is_empty() => {
                 let matched = crate::transcripts::transcript_matched_guids(&self.conn, text)?;
+                let recordings = crate::recordings::recording_transcript_matches(&self.conn, text)?;
                 items
                     .iter()
                     .filter_map(|i| match i {
                         TimelineItem::Message(m) if matched.contains(&m.guid) => {
                             Some(m.guid.clone())
+                        }
+                        TimelineItem::Recording(r) if recordings.contains(&r.id) => {
+                            Some(r.id.clone())
                         }
                         _ => None,
                     })
@@ -513,13 +572,33 @@ impl Vault {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        Ok(document.map(|(date, seq)| {
+        if let Some((date, seq)) = document {
+            return Ok(Some(
+                Key {
+                    undated: i64::from(date.is_none()),
+                    ts: date.unwrap_or_default(),
+                    src: 1,
+                    a: 0,
+                    b: seq.saturating_sub(1),
+                }
+                .encode(),
+            ));
+        }
+        let recording: Option<(Option<String>, i64)> = self
+            .conn
+            .query_row(
+                &format!("SELECT {RECORDING_SHOWN}, r.rowid FROM {RECORDING_FROM} WHERE r.id = ?1"),
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(recording.map(|(date, rowid)| {
             Key {
                 undated: i64::from(date.is_none()),
                 ts: date.unwrap_or_default(),
-                src: 1,
+                src: 2,
                 a: 0,
-                b: seq.saturating_sub(1),
+                b: rowid.saturating_sub(1),
             }
             .encode()
         }))
@@ -667,14 +746,35 @@ impl Vault {
                 documents.insert(seq, doc);
             }
         }
+        let rec_rows: Vec<i64> = keys.iter().filter(|k| k.src == 2).map(|k| k.b).collect();
+        let mut recordings: HashMap<i64, Recording> = HashMap::new();
+        if !rec_rows.is_empty() {
+            let sql = format!(
+                "SELECT {}, r.rowid FROM {RECORDING_FROM} WHERE r.rowid IN ({})",
+                crate::recordings::RECORDING_COLUMNS,
+                placeholders(rec_rows.len())
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let n = crate::recordings::RECORDING_COLUMN_COUNT;
+            let rows = stmt.query_map(params_from_iter(&rec_rows), |r| {
+                Ok((
+                    crate::recordings::recording_from_row(r)?,
+                    r.get::<_, i64>(n)?,
+                ))
+            })?;
+            for row in rows {
+                let (raw, rowid) = row?;
+                recordings.insert(rowid, raw.into_recording()?);
+            }
+        }
         let mut out = Vec::with_capacity(keys.len());
         for k in keys {
-            let item = if k.src == 0 {
-                messages.remove(&k.b).map(TimelineItem::Message)
-            } else {
-                documents
+            let item = match k.src {
+                0 => messages.remove(&k.b).map(TimelineItem::Message),
+                1 => documents
                     .remove(&k.b)
-                    .map(|d| TimelineItem::Document(preview(d)))
+                    .map(|d| TimelineItem::Document(preview(d))),
+                _ => recordings.remove(&k.b).map(TimelineItem::Recording),
             };
             out.push(item.ok_or_else(|| {
                 VaultError::Corrupt("a timeline item vanished while it was read".into())

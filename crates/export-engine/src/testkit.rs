@@ -515,6 +515,7 @@ pub fn sample_extras() -> ExhibitExtras {
             ],
         }),
         documents: sample_documents(),
+        recordings: Vec::new(),
     }
 }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recording-set-time"
+description = "Enables the recording_set_time command without any pre-configured scope."
+commands.allow = ["recording_set_time"]
+
+[[permission]]
+identifier = "deny-recording-set-time"
+description = "Denies the recording_set_time command without any pre-configured scope."
+commands.deny = ["recording_set_time"]

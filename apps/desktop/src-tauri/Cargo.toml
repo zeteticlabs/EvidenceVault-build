@@ -25,6 +25,7 @@ ios-backup.workspace = true
 ingest-imessage.workspace = true
 ingest-docs.workspace = true
 ingest-whatsapp.workspace = true
+ingest-recordings.workspace = true
 export-engine.workspace = true
 local-llm.workspace = true
 case-assistant.workspace = true
@@ -64,6 +65,7 @@ ios-backup = { workspace = true, features = ["testkit"] }
 ingest-imessage = { workspace = true, features = ["testkit"] }
 ingest-docs = { workspace = true, features = ["testkit"] }
 ingest-whatsapp = { workspace = true, features = ["testkit"] }
+rusqlite.workspace = true
 # Reading exhibit outputs in tests/exhibit_outputs.rs (the PDF text, the .docx/.xlsx parts).
 lopdf = { version = "0.47", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

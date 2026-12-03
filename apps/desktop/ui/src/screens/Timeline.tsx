@@ -2,7 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, ty
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api } from "../api.ts";
 import { useApp } from "../context.ts";
-import type { ApiError, Chat, Handle, Message, Document, People, TagInfo, TimelineItem } from "../ipc-types.ts";
+import type { ApiError, Chat, Handle, Message, Document, People, RecordingSummary, TagInfo, TimelineItem } from "../ipc-types.ts";
+import { MicIcon } from "../components/RecordingPlayer.tsx";
+import { formatLength, originWords, recordingStateWords, timeSourceLine } from "../lib/recordings.ts";
 import { formatCount, formatDate, formatDateTime, formatPhone, formatTime, localEndOfDayUtc, localToUtc } from "../lib/format.ts";
 import { DocIcon } from "../components/icons.tsx";
 import { EXHIBIT_TAG, EXHIBIT_TAG_NAME, chatLabel, dateSourceLabel, documentKindLabel, handleName, isOcr, serviceLabel } from "../lib/words.ts";
@@ -282,9 +284,10 @@ export function TimelineScreen() {
               Kind
             </label>
             <select id="tl-kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as TimelineFilters["kind"] })}>
-              <option value="">Messages and documents</option>
+              <option value="">Everything</option>
               <option value="Message">Messages only</option>
               <option value="Document">Documents only</option>
+              <option value="Recording">Recordings only</option>
             </select>
           </div>
           <div className="filterbar-row">
@@ -328,9 +331,9 @@ export function TimelineScreen() {
               </>
             ) : (
               <>
-                <p>Your timeline is empty. Messages and documents you bring in appear here in date order.</p>
+                <p>Your timeline is empty. Messages, recordings and documents you bring in appear here in date order.</p>
                 <button className="btn btn-primary" onClick={() => go("import")}>
-                  Bring in messages
+                  Bring in messages and recordings
                 </button>
               </>
             )}
@@ -371,6 +374,7 @@ export function TimelineScreen() {
                         handles={handles}
                         chats={chats}
                         words={words}
+                        matches={t.transcriptMatches}
                         onSelect={(i) => {
                           dispatch({ type: "select", index: i });
                           setPanelOpen(true);
@@ -415,6 +419,8 @@ export function TimelineScreen() {
           handles={handles}
           chats={chats}
           contextSize={settings.context_messages}
+          searchText={t.filters.text.trim() || null}
+          transcriptHit={t.transcriptMatches.includes(timelineItemId(selectedItem))}
           focusTags={focusTags}
           onTagsFocused={() => setFocusTags(0)}
           onClose={() => {
@@ -450,6 +456,7 @@ const Row = memo(function Row(props: {
   handles: Map<string, Handle>;
   chats: Map<string, Chat>;
   words: string[];
+  matches: string[];
   onSelect: (i: number) => void;
 }) {
   const { row } = props;
@@ -464,8 +471,57 @@ const Row = memo(function Row(props: {
   if ("Message" in item) {
     return <MessageRow m={item.Message} index={row.index} {...props} />;
   }
+  if ("Recording" in item) {
+    return <RecordingRow r={item.Recording} index={row.index} transcriptHit={props.matches.includes(item.Recording.id)} {...props} />;
+  }
   return <DocumentRow d={item.Document} index={row.index} {...props} />;
 });
+
+/** A recording on the timeline (RECORDINGS.md 1.5). Selecting it opens the side panel. */
+function RecordingRow(props: {
+  r: RecordingSummary;
+  index: number;
+  selected: boolean;
+  marked: boolean;
+  tz: string;
+  words: string[];
+  transcriptHit: boolean;
+  onSelect: (i: number) => void;
+}) {
+  const { r, tz } = props;
+  const when = r.recorded_utc ? formatTime(r.recorded_utc, tz) : "No recorded time";
+  const line = timeSourceLine(r, tz);
+  const state = recordingStateWords(r.state);
+  return (
+    <div
+      id={`tl-${r.id}`}
+      className="item"
+      role="option"
+      aria-selected={props.selected}
+      aria-label={`Recording: ${r.title}, ${when}, ${formatLength(r.duration_ms)}, ${originWords(r)}. ${state}. ${line.text}${props.transcriptHit ? ". Matched in a machine transcript" : ""}${props.marked ? ". Marked for exhibit" : ""}`}
+      onClick={() => props.onSelect(props.index)}
+    >
+      <div className="doc rec-row">
+        <span className="doc-icon" aria-hidden="true">
+          <MicIcon size={20} />
+        </span>
+        <div className="doc-body">
+          <div className="row" style={{ gap: 8 }}>
+            <span className="doc-title">{highlight(r.title, props.words)}</span>
+            <span className="spacer" />
+            {props.marked && <span className="flag-exhibit">{EXHIBIT_TAG_NAME}</span>}
+            <span className="pill">{state}</span>
+          </div>
+          <div className="meta">
+            {when} · {formatLength(r.duration_ms)} · {originWords(r)}
+          </div>
+          <div className={line.check ? "meta text-caution" : "meta"}>{line.text}</div>
+          {props.transcriptHit && <div className="rec-hit">Matched in a machine transcript</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function MessageRow(props: {
   m: Message;

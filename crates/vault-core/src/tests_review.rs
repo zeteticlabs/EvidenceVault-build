@@ -31,6 +31,7 @@ fn vault(root: &Path) -> Vault {
 /// Drops the schema 5 tables and marks the vault as schema 4 whose last write recorded the
 /// digest of its raw tables (for upgrade tests).
 pub(crate) fn drop_schema_5_tables(conn: &Connection) {
+    crate::tests_recordings::drop_schema_6_tables(conn);
     conn.execute_batch(
         "DROP TABLE IF EXISTS pattern_decisions;
          DROP INDEX IF EXISTS review_months_month;
@@ -395,7 +396,7 @@ fn schema_4_vault_is_upgraded_on_open() {
     assert_eq!(last.action, "schema_upgraded");
     let detail: serde_json::Value = serde_json::from_str(&last.detail_json).expect("json");
     assert_eq!(detail["from"], "4");
-    assert_eq!(detail["to"], "5");
+    assert_eq!(detail["to"], "6");
     assert_eq!(detail["pre_upgrade_digest_matched"], true);
     let report = v.verify().expect("verify");
     assert!(report.is_ok(), "{report:?}");

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recordings-add"
+description = "Enables the recordings_add command without any pre-configured scope."
+commands.allow = ["recordings_add"]
+
+[[permission]]
+identifier = "deny-recordings-add"
+description = "Denies the recordings_add command without any pre-configured scope."
+commands.deny = ["recordings_add"]

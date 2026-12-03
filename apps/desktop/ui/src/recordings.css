@@ -1,0 +1,339 @@
+/* Recorded conversations (docs/RECORDINGS.md section 1): step 1's card, the player, "Who is
+   speaking?", the recording page and its turns, the exhibit list. Theme tokens only, so every
+   look passes the contrast check; sizes in rem/em and wrapping rows so 200% zoom reflows. */
+
+/* ---------- Small shared bits ---------- */
+
+.consent-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink2);
+  max-width: 62ch;
+}
+
+.machine-line {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.transcript-notice {
+  margin: 2px 0 0;
+}
+
+.section-title {
+  font-size: 18px;
+  margin: 0 0 6px;
+}
+
+.hash-wrap {
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+
+.plain-ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.welcome-memos {
+  margin-top: -6px;
+}
+
+/* ---------- Step 1: the Recordings card ---------- */
+
+.rec-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-card[data-over] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 6px;
+  border-radius: 6px;
+}
+
+/* ---------- The player ---------- */
+
+.player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface2);
+}
+
+.player-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 6.5em;
+  justify-content: center;
+}
+
+.player-scrub {
+  flex: 1 1 220px;
+  min-width: 160px;
+  accent-color: var(--accent);
+  height: 24px;
+}
+
+.player-time {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.player-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---------- "Who is speaking?" ---------- */
+
+.speaker-card {
+  gap: 10px;
+}
+
+.voice-rows {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.voice-row {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  background: var(--surface);
+}
+
+.voice-row[data-decided] {
+  background: var(--surface2);
+}
+
+.voice-head,
+.voice-choices,
+.voice-suggest,
+.voice-decided,
+.voice-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.voice-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.voice-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.voice-suggest-words {
+  font-weight: 600;
+  color: var(--ink);
+  margin-right: 4px;
+}
+
+.voice-name input {
+  min-width: 12em;
+  flex: 1 1 12em;
+}
+
+.speaker-done {
+  display: grid;
+  gap: 8px;
+}
+
+.speaker-done p {
+  margin: 0;
+  color: var(--positive);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- Times ---------- */
+
+.rec-time {
+  display: grid;
+  gap: 4px;
+}
+
+.rec-time p {
+  margin: 0;
+}
+
+.rec-time-when {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rec-time-editor {
+  border-left: 3px solid var(--accent);
+  padding: 8px 0 4px 12px;
+}
+
+.rec-time-editor .row {
+  flex-wrap: wrap;
+}
+
+/* ---------- The recording page ---------- */
+
+.page-recording {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.page-recording .page-head {
+  margin-bottom: 0;
+}
+
+.voices-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink2);
+}
+
+.rec-transcript {
+  display: grid;
+  gap: 6px;
+}
+
+.turns {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.turn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: start;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 3px solid transparent;
+}
+
+.turn[data-here] {
+  background: var(--accent-wash);
+  border-left-color: var(--accent);
+}
+
+.turn-at {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  min-width: 4.5em;
+  justify-content: center;
+}
+
+.turn-body p {
+  margin: 0;
+}
+
+.turn-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.turn-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.chip-confirmed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.turn-text {
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+/* ---------- Timeline row, Ask source ---------- */
+
+.rec-hit {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.item[aria-selected="true"] .rec-hit {
+  color: var(--accent);
+}
+
+.src-kind {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.src-machine {
+  margin: 0;
+}
+
+/* ---------- Make an exhibit ---------- */
+
+.ex-recs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.ex-rec-time {
+  margin: 0 0 0 28px;
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn,
+  .voice-row {
+    transition: none !important;
+  }
+}

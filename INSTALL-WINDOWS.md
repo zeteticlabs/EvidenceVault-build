@@ -119,7 +119,8 @@ How long it takes, on a laptop like an Intel Core i7 with 16 GB of memory and no
 (measured numbers are in `docs/OVERNIGHT.md`, section 8):
 
 - **The first time only:** the app downloads the AI helper files (about 5.2 GB, plus 0.7 GB
-  for voice notes). That takes about 10 to 45 minutes, depending on your internet. Stay until
+  for voice notes and recordings: 671 MB to listen and 36 MB to tell voices apart). That
+  takes about 10 to 45 minutes, depending on your internet. Stay until
   the download finishes if you can; after that you can go to bed. Then it spends about 2 minutes
   checking this PC's speed.
 - **A small case** (a few thousand messages): about **3 to 5 hours**, one night.
@@ -128,9 +129,8 @@ How long it takes, on a laptop like an Intel Core i7 with 16 GB of memory and no
   for your own case before you start, and it gets more exact after the speed check.
 - **A big case** (more than about 11,000 messages) can take **two nights** on a laptop like this.
 - **Recordings** (with the recordings update) add about **20 to 30 minutes for each hour of
-  recordings**: listening and telling the voices apart. The first time, telling voices apart
-  also needs a small download (about 36 MB) with the voice-note files. The card's estimate
-  includes your recordings.
+  recordings**: listening and telling the voices apart. The 36 MB for telling voices apart
+  comes down with the voice-note files. The card's estimate includes your recordings.
 
 When it needs more than one night, the card says so at the top ("This takes about two nights
 on this computer") and gives you a plan:

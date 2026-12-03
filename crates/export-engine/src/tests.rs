@@ -1044,6 +1044,7 @@ fn packet_must_name_known_messages_once() {
                 messages,
             }),
             documents: Vec::new(),
+            recordings: Vec::new(),
         };
         let err = render_exhibit_pdf(&input, &extras, &req, &loader(&blobs)).expect_err("refused");
         assert!(matches!(err, ExportError::InvalidRequest(_)), "{err}");
@@ -1059,6 +1060,7 @@ fn packet_must_name_known_messages_once() {
             messages: vec![last],
         }),
         documents: Vec::new(),
+        recordings: Vec::new(),
     };
     let pdf = render_exhibit_pdf(&input, &extras, &req, &loader(&blobs)).expect("renders");
     let text = pdf_text(&pdf.bytes);
@@ -1074,6 +1076,7 @@ fn documents_are_listed_on_the_cover_and_in_custody() {
     let extras = ExhibitExtras {
         packet: None,
         documents: sample_documents(),
+        recordings: Vec::new(),
     };
     let pdf = render_exhibit_pdf(&input, &extras, &req, &loader(&blobs)).expect("renders");
     let text = pdf_text(&pdf.bytes);
@@ -1180,6 +1183,7 @@ fn hostile_tags_and_document_names_are_laid_out_literally() {
             }],
         }),
         documents: docs,
+        recordings: Vec::new(),
     };
     let pdf = render_exhibit_pdf(&input, &extras, &req, &loader(&blobs)).expect("renders");
     let text = pdf_text(&pdf.bytes);

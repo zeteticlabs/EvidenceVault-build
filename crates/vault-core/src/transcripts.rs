@@ -266,6 +266,21 @@ impl Vault {
     /// those bytes as an attachment. A transcript by the same model replaces the earlier one
     /// (the audit log records both). Raw rows are never changed.
     pub fn save_transcript(&mut self, audio_sha256: &Sha256Hex, t: &Transcript) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        save_transcript_in(&tx, audio_sha256, t)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// [`Vault::save_transcript`] inside the caller's transaction (recordings save a transcript
+/// and its speaker separation together). Returns the transcript's `content_sha256`.
+pub(crate) fn save_transcript_in(
+    tx: &rusqlite::Transaction<'_>,
+    audio_sha256: &Sha256Hex,
+    t: &Transcript,
+) -> Result<Sha256Hex> {
+    {
         check_sha256(audio_sha256)?;
         if t.model_id.trim().is_empty() || t.engine.trim().is_empty() {
             return Err(VaultError::InvalidInput(
@@ -275,17 +290,19 @@ impl Vault {
         let content = content_digest(t)?;
         let segments_json = serde_json::to_string(&t.segments)?;
         let duration = to_i64(t.duration_ms, "transcript duration")?;
-        let tx = self.conn.transaction()?;
-        check_transcripts_unchanged(&tx)?;
+        check_transcripts_unchanged(tx)?;
+        // The audio may be an attachment's or a recording's.
         let held: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM attachments a JOIN blobs b ON b.sha256 = a.sha256
-                            WHERE a.sha256 = ?1)",
+                            WHERE a.sha256 = ?1)
+                 OR EXISTS (SELECT 1 FROM recordings r JOIN blobs b ON b.sha256 = r.sha256
+                            WHERE r.sha256 = ?1)",
             [&audio_sha256.0],
             |r| r.get(0),
         )?;
         if !held {
             return Err(VaultError::InvalidInput(
-                "the vault holds no attachment with these audio bytes".into(),
+                "the vault holds no attachment or recording with these audio bytes".into(),
             ));
         }
         let old: Option<i64> = tx
@@ -321,9 +338,9 @@ impl Vault {
             "INSERT INTO transcript_fts (rowid, body) VALUES (?1, ?2)",
             params![id, t.text],
         )?;
-        let digest = transcript_digest(&tx)?;
+        let digest = transcript_digest(tx)?;
         audit::append(
-            &tx,
+            tx,
             "transcript_saved",
             &json!({
                 "attachment_sha256": audio_sha256.0,
@@ -335,10 +352,11 @@ impl Vault {
                 "transcript_digest": digest.0,
             }),
         )?;
-        tx.commit()?;
-        Ok(())
+        Ok(content)
     }
+}
 
+impl Vault {
     /// The newest transcript of the audio whose bytes hash to `audio_sha256`, if any.
     pub fn transcript_for(&self, audio_sha256: &Sha256Hex) -> Result<Option<Transcript>> {
         let sql = format!(

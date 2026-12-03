@@ -133,7 +133,9 @@ export type SourceKind =
   | "RawMessagesDb"
   | "ImportedFiles"
   /** WhatsApp's own "Export chat" file: weaker evidence (it can be edited after export). */
-  | "WhatsAppChatExport";
+  | "WhatsAppChatExport"
+  /** Recording files she added (RECORDINGS.md 2.2). */
+  | "RecordingFiles";
 
 /** Rust: `vault_core::model::DeviceInfo`. */
 export interface DeviceInfo {
@@ -300,7 +302,7 @@ export interface DocImportSummary {
 }
 
 /** Rust: `vault_core::TimelineKind` (new in Phase 2). Empty filter list = everything. */
-export type TimelineKind = "Message" | "Document";
+export type TimelineKind = "Message" | "Document" | "Recording";
 
 /** Rust: `vault_core::PageDirection` (new in Phase 2). */
 export type PageDirection = "Forward" | "Backward";
@@ -322,7 +324,7 @@ export interface TimelineQuery {
 }
 
 /** Rust: `vault_core::TimelineItem` (new in Phase 2). Externally tagged. */
-export type TimelineItem = { Message: Message } | { Document: Document };
+export type TimelineItem = { Message: Message } | { Document: Document } | { Recording: RecordingSummary };
 
 /** Rust: `vault_core::TimelinePage` (new in Phase 2). Items are always oldest first. */
 export interface TimelinePage {
@@ -333,6 +335,8 @@ export interface TimelinePage {
   prev_cursor: string | null;
   /** How many items match the filters in total. */
   total: number;
+  /** Recording ids whose machine transcript matched the search text (RECORDINGS.md 3). */
+  transcript_matches?: string[];
 }
 
 /** Rust: `vault_core::KindCount` (new in Phase 2). */
@@ -361,6 +365,10 @@ export interface CaseOverview {
   last_utc: UtcString | null;
   records: ExtractionRecord[];
   tags: TagCount[];
+  /** Recordings in the case (RECORDINGS.md 6.1; 0 for a case that has none). */
+  recordings?: number;
+  recordings_listened?: number;
+  recordings_awaiting_names?: number;
 }
 
 /** Rust: `vault_core::ExhibitSelection` (new in Phase 2). */
@@ -423,7 +431,14 @@ export type ErrorCode =
   | "Cancelled"
   | "InvalidInput"
   | "Io"
-  | "Internal";
+  | "Internal"
+  // Recorded conversations (RECORDINGS.md 6.2, PascalCase like the others; see its Contract changes)
+  | "TooLong"
+  | "SpeakersMissing"
+  | "ModelMissing"
+  | "UnsupportedAudio"
+  | "Decode"
+  | "Locked";
 
 /** Rust: `desktop::Look` (`#[serde(rename_all = "lowercase")]`). */
 export type Look = "sky" | "docket" | "chambers" | "plain";
@@ -538,6 +553,8 @@ export interface SourceSession {
   has_messages: boolean;
   /** WhatsApp apps found in a backup ("WhatsApp", "WhatsApp Business"); their chats are listed with the Messages ones. */
   whatsapp: string[];
+  /** Voice Memos recordings found in a backup (0 = none). */
+  voice_memos?: number;
 }
 
 /** Rust: `ingest_whatsapp::ExportName`. */
@@ -593,6 +610,8 @@ export interface ImportSelection {
   handle_keys: string[];
   since: UtcString | null;
   until: UtcString | null;
+  /** `FoundRecording.key`s of the Voice Memos to copy (RECORDINGS.md 6.1). */
+  recordings?: string[];
 }
 
 /** Rust: `desktop::ImportStage`. */
@@ -601,6 +620,7 @@ export type ImportStage =
   | "ReadingContacts"
   | "ReadingMessages"
   | "CopyingAttachments"
+  | "CopyingRecordings"
   | "Saving"
   | "Checking";
 
@@ -618,6 +638,8 @@ export interface ImportDone {
   job: string;
   summary: ImportSummary | null;
   error: ApiError | null;
+  /** Voice Memos copied with this import (RECORDINGS.md 6.1). */
+  recordings?: RecordingImportSummary | null;
 }
 
 /** Rust: `desktop::DocsProgress` (event `docs-progress`). */
@@ -698,6 +720,10 @@ export interface ExportSpec {
   chronology_private_notes: boolean;
   /** Print tag names next to each message and in the other files. UI default false: a tag is her own label (ask her lawyer). */
   print_tag_names: boolean;
+  /** Recordings to include (RECORDINGS.md 5.3). */
+  recording_ids?: string[];
+  /** Copy each chosen recording's audio file into the exhibit. UI default true. */
+  include_recording_audio?: boolean;
 }
 
 /** Rust: `desktop::ExportPreview`. */
@@ -715,6 +741,9 @@ export interface ExportPreview {
   bates_prefix: string;
   /** Plain-words warnings (e.g. "12 pictures were missing from the backup"). */
   warnings: string[];
+  /** Recordings included (RECORDINGS.md 5.3). */
+  recordings?: number;
+  recording_audio_bytes?: number;
 }
 
 /** Rust: `desktop::ExportFileKind`. */
@@ -726,7 +755,8 @@ export type ExportFileKind =
   | "Checksums"
   | "DocumentCopy"
   | "ChronologyDocx"
-  | "ChronologyXlsx";
+  | "ChronologyXlsx"
+  | "RecordingAudio";
 
 /** Rust: `desktop::ExportedFile`. */
 export interface ExportedFile {
@@ -836,10 +866,16 @@ export interface AnswerSource {
   label: string;
   /** Message GUID or document id: what the timeline selects. */
   item_id: string;
-  kind: "message" | "document" | "voice note";
+  kind: "message" | "document" | "voice note" | "recording";
   when_utc: UtcString | null;
   who: string;
   excerpt: string;
+  /** Recording sources only (RECORDINGS.md 5.1). */
+  recording_id?: string | null;
+  /** Where the turn starts inside the recording. */
+  offset_ms?: number | null;
+  /** True when she confirmed who is speaking in that turn. */
+  speaker_confirmed?: boolean | null;
 }
 
 /** Rust: `desktop::assistant::AssistantAnswer`: the checked answer. */
@@ -951,6 +987,15 @@ export interface OvernightCounts {
   document_pages_to_read: number;
   /** 8, or 0 when the AI helper is unavailable. */
   questions: number;
+  /** Recordings (RECORDINGS.md 5.2). */
+  recordings?: number;
+  recordings_to_listen?: number;
+  /** Of those to listen to, rounded up. */
+  recording_minutes?: number;
+  /** To tell the voices apart, rounded up (equals recording_minutes when the speaker files are here). */
+  separate_minutes?: number;
+  /** Of those to listen to, how many already hold her "Who is speaking?" choices (RECORDINGS.md 1.2; see Contract changes). */
+  recordings_relisten_named?: number;
 }
 /** Rust: `desktop::ModelKind`. */
 export type ModelKind = "Assistant" | "Speech";
@@ -972,6 +1017,8 @@ export interface SpeedProfile {
   s_per_generated_token: number;
   s_per_audio_minute: number;
   s_per_document_page: number;
+  /** Telling voices apart, seconds per audio minute (RECORDINGS.md 5.2). */
+  s_per_separate_minute?: number;
   assistant_load_s: number;
   speech_load_s: number;
   threads: number;
@@ -1173,7 +1220,7 @@ export interface PatternMetrics {
 }
 
 /** Rust: `case_review::ReviewSection`. */
-export type ReviewSection = "Answers" | "Months" | "Patterns" | "VoiceNotes" | "Checks";
+export type ReviewSection = "Answers" | "Months" | "Patterns" | "VoiceNotes" | "Recordings" | "Checks";
 /** Rust: `case_review::LookFirst`. */
 export interface LookFirst {
   /** "12 messages are worth a look in Patterns". */
@@ -1295,6 +1342,8 @@ export interface MorningReview {
   left_out_note: string | null;
   /** Set when the run stopped before every month was read. Shown under the summary. */
   partial: string | null;
+  /** Recorded conversations (RECORDINGS.md 5.2). */
+  recordings?: ReviewRecordings | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1314,6 +1363,12 @@ export interface TranscribeStatus {
   /** 0 when no case is open. */
   voice_notes_total: number;
   voice_notes_transcribed: number;
+  /** The files that tell voices apart (RECORDINGS.md 6.1). */
+  speakers_present?: boolean;
+  speakers_download_bytes?: number;
+  speakers_attribution?: string;
+  recordings_total?: number;
+  recordings_listened?: number;
 }
 /** Event `transcribe-download-progress`. */
 export interface TranscribeDownloadProgress {
@@ -1362,6 +1417,217 @@ export interface TranscriptView {
   incomplete: boolean;
   /** Transcript::notice(): shown beside the text, always. */
   notice: string;
+}
+
+// ---------------------------------------------------------------------------
+// Recorded conversations (docs/RECORDINGS.md section 6)
+// ---------------------------------------------------------------------------
+
+/** Rust: `desktop::recordings::RecordingOrigin`. */
+export type RecordingOrigin = "VoiceMemos" | "File";
+/** Rust: `desktop::recordings::TimeSourceView`. */
+export type TimeSourceView = "VoiceMemos" | "FileHeader" | "FileTag" | "FileName" | "FileDate" | "Unknown";
+/** Rust: `desktop::recordings::RecordingState`. */
+export type RecordingState = "NotListened" | "Listening" | "Listened" | "NeedsNames" | "Named" | "Failed" | "TooLong";
+
+/** Rust: `desktop::recordings::RecordingSummary`. */
+export interface RecordingSummary {
+  id: string;
+  title: string;
+  origin: RecordingOrigin;
+  /** Shown time (hers when set). */
+  recorded_utc: UtcString | null;
+  time_source: TimeSourceView;
+  /** "Time read from the file name"; or the losing source when two disagree. */
+  time_note: string | null;
+  time_set_by_user: boolean;
+  /** What the file said. */
+  as_read_utc: UtcString | null;
+  /** True until she sets or confirms it. */
+  needs_time_check: boolean;
+  /** "This time is right". */
+  time_confirmed: boolean;
+  /** RECORDINGS.md 1.5: "Time from Voice Memos" etc. */
+  time_source_words: string;
+  duration_ms: number | null;
+  size_bytes: number;
+  sha256: Sha256Hex;
+  file_name: string;
+  recently_deleted: boolean;
+  state: RecordingState;
+}
+
+/** Rust: `desktop::recordings::FoundRecording` (a Voice Memo in a backup, before import). */
+export interface FoundRecording {
+  key: string;
+  title: string;
+  recorded_utc: UtcString | null;
+  duration_ms: number | null;
+  size_bytes: number;
+  recently_deleted: boolean;
+  already_in_case: boolean;
+}
+
+/** Rust: `desktop::recordings::SourceRecordings` (`source_recordings`). */
+export interface SourceRecordings {
+  /** Newest first. */
+  found: FoundRecording[];
+  listed_not_in_backup: number;
+  /** Empty-state words of section 1.3 when `found` is empty, else null. */
+  empty_note: string | null;
+}
+
+/** Rust: `desktop::recordings::RecordingImportSummary`. */
+export interface RecordingImportSummary {
+  added: number;
+  already_present: number;
+  listed_not_in_backup: number;
+}
+
+/** Rust: `desktop::recordings::ClipRange`. */
+export interface ClipRange {
+  start_ms: number;
+  end_ms: number;
+}
+
+/** Rust: `desktop::recordings::SpeakerChoiceView`. Externally tagged. */
+export type SpeakerChoiceView =
+  | "Me"
+  | { Person: { handle_key: string; name: string } }
+  | { SomeoneElse: { name: string | null } }
+  | "NotSure";
+/** Rust: `desktop::recordings::SpeakerChoiceInput`. */
+export type SpeakerChoiceInput = "Me" | { Person: { handle_key: string } } | { SomeoneElse: { name: string | null } } | "NotSure";
+
+/** Rust: `desktop::recordings::SpeakerSuggestion`. */
+export interface SpeakerSuggestion {
+  choice: SpeakerChoiceView;
+  /** "Looks like you. Right?" */
+  words: string;
+}
+
+/** Rust: `desktop::recordings::VoiceView`. */
+export interface VoiceView {
+  voice: number;
+  /** "Voice 2" | "You" | "Alex Example" | "Someone else: Coach". */
+  label: string;
+  speech_ms: number;
+  clips: ClipRange[];
+  decision: SpeakerChoiceView | null;
+  suggestion: SpeakerSuggestion | null;
+}
+
+/** Rust: `desktop::recordings::PersonChoice`. */
+export interface PersonChoice {
+  handle_key: string;
+  name: string;
+  messages: number;
+}
+
+/** Rust: `desktop::recordings::SpeakerCard`. */
+export interface SpeakerCard {
+  recording: RecordingSummary;
+  /** Most speech first. */
+  voices: VoiceView[];
+  /** Most messages first. */
+  people: PersonChoice[];
+  all_decided: boolean;
+  /** false: speaker files missing or one voice. */
+  separated: boolean;
+}
+
+/** Rust: `desktop::recordings::TurnView`. */
+export interface TurnView {
+  voice: number;
+  label: string;
+  confirmed: boolean;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
+/** Rust: `desktop::recordings::RecordingDetail` (`recording_get`). */
+export interface RecordingDetail {
+  summary: RecordingSummary;
+  /** "Voice Memos in the backup of Alex Example's iPhone". */
+  sources: string[];
+  /** Notice always present. */
+  transcript: TranscriptView | null;
+  /** Empty until listened to. */
+  turns: TurnView[];
+  /** RECORDING_EXHIBIT_LINE. */
+  exhibit_line: string;
+  speakers: SpeakerCard | null;
+}
+
+/** Rust: `desktop::recordings::PlaybackMode`. */
+export type PlaybackMode = "Original" | "Windows";
+/** Rust: `desktop::recordings::PlaybackInfo` (`recording_playback`). */
+export interface PlaybackInfo {
+  mode: PlaybackMode;
+  /** "audio/mp4", "audio/mpeg", "audio/wav", ... */
+  mime: string;
+  duration_ms: number | null;
+  /** Windows mode: 300_000; Original: 0. */
+  window_ms: number;
+}
+
+/** Event `recordings-add-progress`. */
+export interface RecordingsAddProgress {
+  job: string;
+  done: number;
+  total: number;
+  current: string | null;
+}
+/** Event `recordings-add-done`. */
+export interface RecordingsAddDone {
+  job: string;
+  added: RecordingSummary[];
+  already_present: number;
+  skipped: SkippedFile[];
+  needs_time_check: number;
+  error: ApiError | null;
+}
+/** Rust: `desktop::recordings::ListenPhase`. */
+export type ListenPhase = "Listening" | "Separating";
+/** Event `recordings-listen-progress`. */
+export interface RecordingsListenProgress {
+  job: string;
+  index: number;
+  total: number;
+  title: string;
+  phase: ListenPhase;
+  /** Minutes left as a range (low, high). */
+  minutes_left: [number, number] | null;
+}
+/** Rust: `desktop::recordings::ListenFailure`. */
+export interface ListenFailure {
+  recording_id: string;
+  title: string;
+  reason: string;
+}
+/** Event `recordings-listen-done`. */
+export interface RecordingsListenDone {
+  job: string;
+  listened: number;
+  separated: number;
+  awaiting_names: number;
+  failed: ListenFailure[];
+  error: ApiError | null;
+}
+
+/** Rust: `case_review::RecordingRef`. */
+export interface RecordingRef {
+  id: string;
+  title: string;
+  shown_utc: UtcString | null;
+  duration_ms: number | null;
+}
+/** Rust: `case_review::ReviewRecordings` (`MorningReview.recordings`). */
+export interface ReviewRecordings {
+  listened: number;
+  awaiting_names: RecordingRef[];
+  failed: RecordingRef[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1462,6 +1728,26 @@ export interface Commands {
   /** Events `transcribe-progress`, `transcribe-done`. */
   transcribe_run: { args: Record<string, never>; result: JobStarted };
   transcript_get: { args: { sha256: Sha256Hex }; result: TranscriptView | null };
+  // Recorded conversations (RECORDINGS.md 6.2)
+  source_recordings: { args: { session: string }; result: SourceRecordings };
+  /** Events `recordings-add-progress`, `recordings-add-done`. */
+  recordings_add: { args: { paths: string[] }; result: JobStarted };
+  recordings_list: { args: Record<string, never>; result: RecordingSummary[] };
+  recording_get: { args: { id: string }; result: RecordingDetail };
+  /** null clears her time; `confirm: true` (with null) is "This time is right". */
+  recording_set_time: { args: { id: string; recorded_utc: UtcString | null; confirm?: boolean }; result: RecordingSummary };
+  recording_playback: { args: { id: string; force_windows: boolean }; result: PlaybackInfo };
+  /** Raw bytes (Original: the file; Windows: 16 kHz mono WAV of one window). */
+  recording_audio: { args: { id: string; window: number }; result: ArrayBuffer };
+  /** null = every recording needing it. Events `recordings-listen-progress`, `recordings-listen-done`. */
+  recordings_listen: { args: { ids: string[] | null }; result: JobStarted };
+  speakers_pending: { args: Record<string, never>; result: SpeakerCard[] };
+  speaker_card: { args: { recording_id: string }; result: SpeakerCard };
+  /** `choice: null` undoes. */
+  speaker_decide: {
+    args: { recording_id: string; voice: number; choice: SpeakerChoiceInput | null; via_suggestion: boolean };
+    result: SpeakerCard;
+  };
 }
 
 /** Event `close-requested`: the words for the close guard's card. */
@@ -1490,6 +1776,10 @@ export interface Events {
   "transcribe-download-done": TranscribeDownloadDone;
   "transcribe-progress": TranscribeProgress;
   "transcribe-done": TranscribeDone;
+  "recordings-add-progress": RecordingsAddProgress;
+  "recordings-add-done": RecordingsAddDone;
+  "recordings-listen-progress": RecordingsListenProgress;
+  "recordings-listen-done": RecordingsListenDone;
   /** The window's X (or Alt+F4) was pressed while a long job runs: ask before closing. */
   "close-requested": CloseRequested;
 }

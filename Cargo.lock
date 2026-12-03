@@ -1868,11 +1868,13 @@ dependencies = [
  "iana-time-zone",
  "ingest-docs",
  "ingest-imessage",
+ "ingest-recordings",
  "ingest-whatsapp",
  "ios-backup",
  "local-llm",
  "lopdf 0.47.0",
  "plist",
+ "rusqlite",
  "secrecy",
  "serde",
  "serde_json",
@@ -3254,6 +3256,23 @@ dependencies = [
  "thiserror 2.0.21",
  "vault-core",
  "windows",
+]
+
+[[package]]
+name = "ingest-recordings"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "ios-backup",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "symphonia",
+ "tempfile",
+ "thiserror 2.0.21",
+ "vault-core",
+ "walkdir",
 ]
 
 [[package]]

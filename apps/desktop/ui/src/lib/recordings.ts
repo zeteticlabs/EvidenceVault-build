@@ -1,0 +1,317 @@
+/**
+ * Recorded conversations (docs/RECORDINGS.md): her words, and the small rules every screen
+ * shares. Pure functions, tested in recordings.test.tsx. Her words only (GUIDED-FLOW 2):
+ * "recording", "tell the voices apart", "fingerprint"; never the engine's words.
+ */
+import type {
+  ListenFailure,
+  RecordingState,
+  RecordingSummary,
+  RecordingsAddDone,
+  SpeakerChoiceInput,
+  SpeakerChoiceView,
+  TimeSourceView,
+  VoiceView,
+} from "../ipc-types.ts";
+import { formatCount, formatTime, plural } from "./format.ts";
+
+/** The consent note (section 1.1): one string for every place it shows. Small, never blocking. */
+export const CONSENT_NOTE =
+  "Some states require everyone in a conversation to agree to being recorded. Ask a lawyer or legal aid office before you use or share a recording.";
+
+/** Above every transcript and in the exhibit (section 1.5, 5.3). */
+export const RECORDING_EXHIBIT_LINE = "Machine-made transcript and speaker labels: check them against the audio.";
+
+/** What her labels are, once every voice has a choice (section 1.4). */
+export const LABELS_DONE_LINE = "Done. Voice labels are machine-separated, confirmed by you.";
+
+/** The audio files "Add recording files" accepts (section 1.1), without dots. */
+export const RECORDING_EXTENSIONS = ["m4a", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac", "opus", "ogg", "qta"] as const;
+
+/** The step 1 label (section 1.1). */
+export const STEP1_LABEL = "Bring in your messages and recordings";
+
+/** `time_source_words` (section 1.5), the same words the PDF and the list of events use. */
+export const TIME_SOURCE_WORDS: Record<TimeSourceView, string> = {
+  VoiceMemos: "Time from Voice Memos",
+  FileHeader: "Time from the recording file",
+  FileTag: "Time from the file's details",
+  FileName: "Time read from the file name",
+  FileDate: "Time from the file's date on this computer",
+  Unknown: "No recorded time",
+};
+
+/** "42 min", "1 h 5 min", "45 s", or "Length not known yet". */
+export function formatLength(ms: number | null): string {
+  if (ms === null) return "Length not known yet";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+/** A place inside a recording: "12:04", or "1:02:03" past an hour. */
+export function formatOffset(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** "March 14, 2025, 6:02 PM" in the case zone (section 1.5 uses the long month). */
+export function formatRecordedTime(utc: string, tz: string): string {
+  return `${formatLongDate(utc, tz)}, ${formatTime(utc, tz)}`;
+}
+
+/**
+ * The time-source line under a recording's time (section 1.5): where the time came from, and
+ * ": check it" with the Edit link while it is not checked.
+ */
+export function timeSourceLine(r: RecordingSummary, tz: string): { text: string; check: boolean } {
+  if (r.time_set_by_user) {
+    const was = r.as_read_utc ? ` The file said ${formatRecordedTime(r.as_read_utc, tz)}.` : " The file had no time.";
+    return { text: `Time set by you.${was}`, check: false };
+  }
+  const words = r.time_source_words || TIME_SOURCE_WORDS[r.time_source];
+  if (r.time_confirmed) return { text: `${words}, confirmed by you.`, check: false };
+  if (!r.needs_time_check) return { text: words, check: false };
+  // Two sources disagree: name the other one (the backend keeps it in time_note).
+  const other = r.time_note && r.time_note !== words ? `. ${r.time_note.replace(/\.$/, "")}` : "";
+  return { text: `${words}${other}: check it`, check: true };
+}
+
+/** One line for where a recording stands (timeline item, lists). */
+export function recordingStateWords(s: RecordingState): string {
+  return {
+    NotListened: "Not listened to yet",
+    Listening: "Being listened to now",
+    Listened: "Listened to",
+    NeedsNames: "Who is speaking? needed",
+    Named: "Listened to, voices named",
+    Failed: "Could not be listened to",
+    TooLong: "Too long to listen to",
+  }[s];
+}
+
+/** "Voice Memos" or "Added from a file". */
+export function originWords(r: Pick<RecordingSummary, "origin">): string {
+  return r.origin === "VoiceMemos" ? "Voice Memos" : "Added from a file";
+}
+
+/** A turn's id: `<recording id>@<start_ms>-<end_ms>` (section 5.2, "Turn ids"). */
+export function turnId(recordingId: string, startMs: number, endMs: number): string {
+  return `${recordingId}@${startMs}-${endMs}`;
+}
+
+/** Splits a turn id; null for anything else (a message GUID, a document id). */
+export function parseTurnId(id: string): { recordingId: string; startMs: number; endMs: number } | null {
+  const m = /^(rec-[^@]+)@(\d+)-(\d+)$/.exec(id);
+  if (!m) return null;
+  return { recordingId: m[1] ?? "", startMs: Number(m[2]), endMs: Number(m[3]) };
+}
+
+/** "You", "Alex Example", "Someone else: Coach Taylor", "Someone else", "Not sure". */
+export function choiceLabel(c: SpeakerChoiceView): string {
+  if (c === "Me") return "You";
+  if (c === "NotSure") return "Not sure";
+  if ("Person" in c) return c.Person.name;
+  return c.SomeoneElse.name ? `Someone else: ${c.SomeoneElse.name}` : "Someone else";
+}
+
+/** What `speaker_decide` takes for a shown choice. */
+export function choiceInput(c: SpeakerChoiceView): SpeakerChoiceInput {
+  if (c === "Me" || c === "NotSure") return c;
+  if ("Person" in c) return { Person: { handle_key: c.Person.handle_key } };
+  return { SomeoneElse: { name: c.SomeoneElse.name } };
+}
+
+/** True when two choices name the same person. */
+export function sameChoice(a: SpeakerChoiceView | null, b: SpeakerChoiceInput | SpeakerChoiceView | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (typeof a === "string" || typeof b === "string") return a === b;
+  if ("Person" in a && "Person" in b) return a.Person.handle_key === b.Person.handle_key;
+  if ("SomeoneElse" in a && "SomeoneElse" in b) return (a.SomeoneElse.name ?? "") === (b.SomeoneElse.name ?? "");
+  return false;
+}
+
+/** The voices shown before "Show N more voices": the 4 who speak most (section 1.4). */
+export const VOICES_FIRST_SHOWN = 4;
+export function voicesShown(voices: VoiceView[], all: boolean): { shown: VoiceView[]; hidden: number } {
+  const bySpeech = [...voices].sort((a, b) => b.speech_ms - a.speech_ms || a.voice - b.voice);
+  if (all || bySpeech.length <= VOICES_FIRST_SHOWN) return { shown: bySpeech, hidden: 0 };
+  return { shown: bySpeech.slice(0, VOICES_FIRST_SHOWN), hidden: bySpeech.length - VOICES_FIRST_SHOWN };
+}
+
+/** A clip counts as heard once it played to its end or for at least 3 seconds (section 1.4). */
+export const HEARD_MS = 3_000;
+export function clipHeard(playedMs: number, clipMs: number): boolean {
+  return playedMs >= Math.min(HEARD_MS, Math.max(0, clipMs - 50));
+}
+
+/**
+ * The suggestion's Yes button (section 1.4): "Play to check" (plays the clip) until that
+ * voice's clip has played in this card, then "Yes, that's you" / "Yes, that's Alex Example".
+ */
+export function suggestionYes(v: VoiceView, heard: ReadonlySet<number>): { label: string; confirms: boolean } {
+  if (!v.suggestion) return { label: "", confirms: false };
+  if (!heard.has(v.voice)) return { label: "Play to check", confirms: false };
+  const who = v.suggestion.choice === "Me" ? "you" : choiceLabel(v.suggestion.choice);
+  return { label: `Yes, that's ${who}`, confirms: true };
+}
+
+/** "Who is speaking in Kitchen talk (March 14, 2025, 42 min)?" */
+export function speakerCardTitle(r: RecordingSummary, tz: string): string {
+  const when = r.recorded_utc ? formatLongDate(r.recorded_utc, tz) : null;
+  const parts = [when, r.duration_ms !== null ? formatLength(r.duration_ms) : null].filter(Boolean);
+  return `Who is speaking in ${r.title}${parts.length ? ` (${parts.join(", ")})` : ""}?`;
+}
+
+/** "March 14, 2025" in the case zone. */
+export function formatLongDate(utc: string, tz: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" }).format(new Date(utc));
+}
+
+/** "The computer heard 2 voices. Play each one and tell us who it is." */
+export function speakerCardLede(voices: number): string {
+  if (voices <= 1) return "The computer heard one voice. Play it and tell us who it is.";
+  return `The computer heard ${voices} voices. Play each one and tell us who it is.`;
+}
+
+/** "Who is speaking? 3 recordings need you" (Case home, the listen card, the review). */
+export function namesNeededLine(n: number): string {
+  return `Who is speaking? ${n === 1 ? "1 recording needs you" : `${formatCount(n)} recordings need you`}`;
+}
+
+/** The before card of "Listen to them now" (section 1.2). */
+export function listenBefore(recs: RecordingSummary[]): { willDo: string[]; extra: string | null; duration: { low_s: number; high_s: number } } {
+  const ms = recs.reduce((a, r) => a + (r.duration_ms ?? 0), 0);
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  const named = recs.filter((r) => r.state === "Named" || r.state === "NeedsNames").length;
+  // About 12 to 18 seconds of work per minute of sound on her laptop (speech + voices), never a best case.
+  return {
+    willDo: [
+      `Listen to ${plural(recs.length, "recording")} (${soundWords(ms)} of sound) and tell the voices apart`,
+      "Write down what was said, marked as made by the computer",
+    ],
+    extra: relistenLine(named),
+    duration: { low_s: Math.max(60, minutes * 12), high_s: Math.max(120, minutes * 18) },
+  };
+}
+
+/** The line that warns her choices of who is speaking are cleared by listening again (section 1.2). */
+export function relistenLine(named: number): string | null {
+  if (named <= 0) return null;
+  return `Listening again to ${plural(named, "recording")} clears your choices of who is speaking in ${named === 1 ? "it" : "them"}. You will be asked again.`;
+}
+
+/** "2 hours 10 minutes" of sound. */
+export function soundWords(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 60) return plural(Math.max(1, min), "minute");
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m === 0 ? plural(h, "hour") : `${plural(h, "hour")} ${plural(m, "minute")}`;
+}
+
+/** The after state of "Add recording files" (section 1.2). */
+export function addDoneWords(d: RecordingsAddDone): { changes: string[]; timeCheck: string | null } {
+  const added = d.added.length;
+  const already = d.already_present > 0 ? ` (${d.already_present} ${d.already_present === 1 ? "was" : "were"} already in your case)` : "";
+  const changes = [
+    added > 0 ? `${plural(added, "recording")} added${already}.` : `Nothing new was added${already}.`,
+  ];
+  if (d.skipped.length > 0) changes.push(`${plural(d.skipped.length, "file")} could not be read as ${d.skipped.length === 1 ? "a recording" : "recordings"}: listed below.`);
+  const n = d.needs_time_check;
+  const timeCheck =
+    n > 0 ? `${plural(n, "recording")} had no saved time, so we used the file's date on this computer: check the time` : null;
+  return { changes, timeCheck };
+}
+
+/** "Listening to recording 3 of 6 (Kitchen talk, 42 min)" / "Telling the voices apart in recording 3 of 6". */
+export function listenActivity(p: { index: number; total: number; title: string; phase: "Listening" | "Separating" }, durationMs: number | null): string {
+  if (p.phase === "Separating") return `Telling the voices apart in recording ${p.index} of ${p.total}`;
+  const len = durationMs !== null ? `, ${formatLength(durationMs)}` : "";
+  return `Listening to recording ${p.index} of ${p.total} (${p.title}${len})`;
+}
+
+/** Three lines for each thing that can go wrong (section 1.3): what, safe, one button. */
+export interface ThreeLines {
+  what: string;
+  safe: string;
+  button: string;
+}
+
+export const NO_VOICE_MEMOS: ThreeLines = {
+  what: "No Voice Memos recordings are in this phone backup.",
+  safe: "Recordings kept in iCloud are not in the phone backup. Your case is safe.",
+  button: "Add recording files",
+};
+
+/** How to get Voice Memos off the iPhone (the fold under NO_VOICE_MEMOS). */
+export const VOICE_MEMOS_HOW_TO = [
+  "On your iPhone, open Voice Memos and tap the recording.",
+  "Tap the three dots, then Share, then Save to Files.",
+  "Copy it to this computer, or email it to yourself and save the attachment.",
+  "Then choose Add recording files here.",
+];
+
+export function listedNotInBackup(n: number): ThreeLines {
+  return {
+    what: `${plural(n, "recording is", "recordings are")} listed on the phone, but ${n === 1 ? "its" : "their"} sound is not in this backup.`,
+    safe: `${n === 1 ? "It is" : "They are"} probably kept only in iCloud. Everything else came in.`,
+    button: "Add recording files",
+  };
+}
+
+export function notAudio(name: string): ThreeLines {
+  return { what: `${name} could not be read as a recording.`, safe: "Your other recordings and your case are safe.", button: "Choose another file" };
+}
+
+export function listenFailed(f: Pick<ListenFailure, "title">): ThreeLines {
+  return {
+    what: `${f.title} could not be listened to.`,
+    safe: "The recording itself is safe in your case and you can still play it.",
+    button: "Try again",
+  };
+}
+
+export const SPEAKER_FILES_MISSING: ThreeLines = {
+  what: "The files that tell voices apart are not on this computer yet (36 MB).",
+  safe: "Transcripts still work; voices are not separated until they are here.",
+  button: "Get them",
+};
+
+export const TOO_LONG: ThreeLines = {
+  what: "This recording is longer than 3 hours, so it cannot be listened to.",
+  safe: "It is safe in your case; you can play it and put it in an exhibit.",
+  button: "Play it",
+};
+
+/** Recordings the exhibit offers first: those inside the chosen dates (all when no dates). */
+export function recordingsInDates(recs: RecordingSummary[], since: string | null, until: string | null): string[] {
+  return recs
+    .filter((r) => {
+      if (!since && !until) return true;
+      if (!r.recorded_utc) return false;
+      return (!since || r.recorded_utc >= since) && (!until || r.recorded_utc <= until);
+    })
+    .map((r) => r.id);
+}
+
+/** A file size the way the exhibit option shows it ("about 48 MB"). */
+export function audioSizeWords(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1) return "under 1 MB";
+  if (mb < 1024) return `about ${Math.round(mb)} MB`;
+  return `about ${(mb / 1024).toFixed(1)} GB`;
+}
+
+/** A pattern or source item that comes from a recording: its title and place. */
+export function turnPlace(title: string, startMs: number): string {
+  return `${title}, ${formatOffset(startMs)}`;
+}

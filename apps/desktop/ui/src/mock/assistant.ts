@@ -23,6 +23,8 @@ export function createMockAssistant(opts: {
   isCancelled: (job: string) => boolean;
   messages: () => Message[];
   name: (key: string | null) => string;
+  /** Turns of recordings to cite (RECORDINGS.md 5.1), read when an answer is made. */
+  recordingSources?: () => Array<Omit<AnswerSource, "label">>;
 }) {
   // `big` (`?assistant=big`): a 36 GB computer, offered both models; otherwise 16 GB, Standard only.
   const big = opts.mode === "big";
@@ -66,6 +68,13 @@ export function createMockAssistant(opts: {
       if (!m) continue;
       sources.push({ label, item_id: m.guid, kind: "message", when_utc: m.sent_utc, who: m.is_from_me ? "You" : opts.name(m.sender), excerpt: text });
     }
+    // Recorded conversations: one confirmed turn and one not confirmed, cited like the messages.
+    const recLines: string[] = [];
+    for (const r of (opts.recordingSources?.() ?? []).slice(0, 2)) {
+      const label = `S${sources.length + 1}`;
+      sources.push({ ...r, label });
+      recLines.push(`- In a recorded conversation, ${r.who} said "${r.excerpt}" [${label}]`);
+    }
     const removedLine = "- Alex has missed every exchange since March [S9].";
     const safety = /danger|hurt|afraid|scared|violence|unsafe|safety/i.test(question);
     const lines = [
@@ -75,6 +84,7 @@ export function createMockAssistant(opts: {
       "- You wrote \"Waited until 6:30, nobody came. Heading home.\" [S3]",
       "- You asked Alex to confirm Sunday after a missed exchange [S2].",
       "- Alex wrote \"I'm running about 20 minutes late, sorry.\" [S4]",
+      ...recLines,
       removedLine,
       "",
       "**What the other side may point to**",

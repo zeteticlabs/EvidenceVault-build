@@ -160,8 +160,142 @@ pub(crate) fn open_blob(key: &Key32, plaintext_sha256_hex: &str, sealed: &[u8]) 
         .ok()
 }
 
+/// First bytes of a chunked blob file (`EVB2`): large recordings are encrypted streaming, in
+/// [`STREAM_CHUNK`] pieces, so a file is never held in memory whole.
+pub(crate) const BLOB2_MAGIC: &[u8; 4] = b"EVB2";
+/// Plaintext bytes per chunk of an `EVB2` blob.
+pub(crate) const STREAM_CHUNK: usize = 1 << 20;
+/// Nonce prefix of the STREAM construction (12-byte GCM nonce minus 5 bytes of counter and flag).
+const STREAM_NONCE_LEN: usize = 7;
+/// AES-GCM tag length.
+pub(crate) const TAG_LEN: usize = 16;
+/// Bytes before the first chunk of an `EVB2` file.
+pub(crate) const STREAM_HEADER_LEN: usize = BLOB2_MAGIC.len() + STREAM_NONCE_LEN;
+
+type StreamEncryptor = aes_gcm::aead::stream::EncryptorBE32<Aes256Gcm>;
+type StreamDecryptor = aes_gcm::aead::stream::DecryptorBE32<Aes256Gcm>;
+
+/// Encrypts an `EVB2` blob chunk by chunk (`aes-gcm`'s STREAM construction `EncryptorBE32`;
+/// the last chunk is flagged, so a blob cut at a chunk boundary fails). Every chunk carries the
+/// plaintext SHA-256 hex as associated data, like `EVB1`.
+pub(crate) struct StreamSealer {
+    enc: StreamEncryptor,
+    aad: String,
+}
+
+impl StreamSealer {
+    /// A new sealer and the file header (magic and nonce prefix) to write first.
+    pub(crate) fn new(key: &Key32, plaintext_sha256_hex: &str) -> Result<(StreamSealer, Vec<u8>)> {
+        let cipher = Aes256Gcm::new_from_slice(key.as_ref())
+            .map_err(|_| VaultError::Crypto("bad AES key length"))?;
+        let prefix = random_bytes::<STREAM_NONCE_LEN>()?;
+        let enc = StreamEncryptor::from_aead(
+            cipher,
+            aes_gcm::aead::generic_array::GenericArray::from_slice(&prefix),
+        );
+        let mut header = Vec::with_capacity(STREAM_HEADER_LEN);
+        header.extend_from_slice(BLOB2_MAGIC);
+        header.extend_from_slice(&prefix);
+        Ok((
+            StreamSealer {
+                enc,
+                aad: plaintext_sha256_hex.to_string(),
+            },
+            header,
+        ))
+    }
+
+    /// Encrypts a chunk that is not the last one (exactly [`STREAM_CHUNK`] bytes).
+    pub(crate) fn next(&mut self, chunk: &[u8]) -> Result<Vec<u8>> {
+        self.enc
+            .encrypt_next(Payload {
+                msg: chunk,
+                aad: self.aad.as_bytes(),
+            })
+            .map_err(|_| VaultError::Crypto("AES-GCM stream encryption failed"))
+    }
+
+    /// Encrypts the last chunk (at most [`STREAM_CHUNK`] bytes, possibly empty).
+    pub(crate) fn last(self, chunk: &[u8]) -> Result<Vec<u8>> {
+        let aad = self.aad;
+        self.enc
+            .encrypt_last(Payload {
+                msg: chunk,
+                aad: aad.as_bytes(),
+            })
+            .map_err(|_| VaultError::Crypto("AES-GCM stream encryption failed"))
+    }
+}
+
+/// Decrypts an `EVB2` blob chunk by chunk. `None` from a method means the chunk failed
+/// authentication (altered, cut short, reordered or not ours).
+pub(crate) struct StreamOpener {
+    dec: StreamDecryptor,
+    aad: String,
+}
+
+impl StreamOpener {
+    /// Reads the header; `None` when it is not an `EVB2` header.
+    pub(crate) fn new(
+        key: &Key32,
+        plaintext_sha256_hex: &str,
+        header: &[u8],
+    ) -> Option<StreamOpener> {
+        if header.len() != STREAM_HEADER_LEN || &header[..BLOB2_MAGIC.len()] != BLOB2_MAGIC {
+            return None;
+        }
+        let cipher = Aes256Gcm::new_from_slice(key.as_ref()).ok()?;
+        let dec = StreamDecryptor::from_aead(
+            cipher,
+            aes_gcm::aead::generic_array::GenericArray::from_slice(&header[BLOB2_MAGIC.len()..]),
+        );
+        Some(StreamOpener {
+            dec,
+            aad: plaintext_sha256_hex.to_string(),
+        })
+    }
+
+    pub(crate) fn next(&mut self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.dec
+            .decrypt_next(Payload {
+                msg: sealed,
+                aad: self.aad.as_bytes(),
+            })
+            .ok()
+    }
+
+    pub(crate) fn last(self, sealed: &[u8]) -> Option<Vec<u8>> {
+        let aad = self.aad;
+        self.dec
+            .decrypt_last(Payload {
+                msg: sealed,
+                aad: aad.as_bytes(),
+            })
+            .ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stream_round_trip_and_truncation() {
+        let k = keys();
+        let (mut s, header) = StreamSealer::new(&k.blobs, "aa").expect("sealer");
+        let a = vec![1u8; STREAM_CHUNK];
+        let c1 = s.next(&a).expect("next");
+        let c2 = s.last(b"tail").expect("last");
+        assert_eq!(c1.len(), STREAM_CHUNK + TAG_LEN);
+        let mut o = StreamOpener::new(&k.blobs, "aa", &header).expect("opener");
+        assert_eq!(o.next(&c1).as_deref(), Some(&a[..]));
+        assert_eq!(o.last(&c2).as_deref(), Some(&b"tail"[..]));
+        // Cut at the chunk boundary: the first chunk is not flagged last.
+        let o = StreamOpener::new(&k.blobs, "aa", &header).expect("opener");
+        assert!(o.last(&c1).is_none());
+        // Another blob's hash fails.
+        let mut o = StreamOpener::new(&k.blobs, "bb", &header).expect("opener");
+        assert!(o.next(&c1).is_none());
+    }
+
     use super::*;
 
     fn keys() -> VaultKeys {

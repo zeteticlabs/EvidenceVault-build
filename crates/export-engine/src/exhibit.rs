@@ -20,6 +20,9 @@ pub struct ExhibitExtras {
     /// order) and in the chain-of-custody JSON with name, kind, SHA-256, size and date. Only
     /// the listing is printed; the text field is not used.
     pub documents: Vec<Document>,
+    /// Recorded conversations, printed after the messages as `R-1`, `R-2`, ... in this order
+    /// (docs/RECORDINGS.md section 5.3).
+    pub recordings: Vec<crate::RecordingExhibit>,
 }
 
 /// A tagged-exhibit packet: the messages chosen (usually by tag) plus up to

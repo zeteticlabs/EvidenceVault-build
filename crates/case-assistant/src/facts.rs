@@ -115,7 +115,7 @@ where
 {
     let tags = resolve_tag(preset, all_tags);
     let mut when: Vec<Option<DateTime<Utc>>> = Vec::new();
-    let (mut messages, mut documents) = (0usize, 0usize);
+    let (mut messages, mut documents, mut recordings) = (0usize, 0usize, 0usize);
     for tag in &tags {
         let mut q = scope.query();
         q.tag = Some(tag.clone());
@@ -127,6 +127,7 @@ where
                 match item {
                     vault_core::TimelineItem::Message(_) => messages += 1,
                     vault_core::TimelineItem::Document(_) => documents += 1,
+                    vault_core::TimelineItem::Recording(_) => recordings += 1,
                 }
                 when.push(item.at_utc());
             }
@@ -136,7 +137,7 @@ where
             }
         }
     }
-    let total = messages + documents;
+    let total = messages + documents + recordings;
     if total == 0 {
         return Ok(format!(
             "No items in this search are tagged \"{preset}\". (Counted by the app.)"
@@ -168,10 +169,15 @@ where
     }
     let undated = when.iter().filter(|w| w.is_none()).count();
     Ok(format!(
-        "Items tagged \"{preset}\": {total} ({messages} message{}, {documents} document{}). \
+        "Items tagged \"{preset}\": {total} ({messages} message{}, {documents} document{}{}). \
          By month: {}. Dates: {}.{} (Counted by the app.)",
         plural(messages),
         plural(documents),
+        if recordings > 0 {
+            format!(", {recordings} recorded conversation{}", plural(recordings))
+        } else {
+            String::new()
+        },
         if months.is_empty() {
             "none dated"
         } else {

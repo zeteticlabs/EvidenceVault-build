@@ -17,8 +17,9 @@ pub const CUSTODY_FORMAT: &str = "ios-evidence-vault/chain-of-custody";
 /// Version of the chain-of-custody layout. Version 2 added unsent / Recently Deleted facts per
 /// message, the packet, documents and the bundled fonts; version 3 added the machine
 /// transcripts of voice notes (`transcripts`, `counts.transcripts` and each attachment's
-/// `transcript_in_pdf`). Every earlier field is unchanged.
-pub const CUSTODY_FORMAT_VERSION: u32 = 3;
+/// `transcript_in_pdf`); version 4 added recorded conversations (`recordings`,
+/// `counts.recordings`; never a voice fingerprint). Every earlier field is unchanged.
+pub const CUSTODY_FORMAT_VERSION: u32 = 4;
 
 /// SHA-256 of the bundled emoji font, computed once.
 static EMOJI_FONT_SHA256: LazyLock<Sha256Hex> = LazyLock::new(|| sha256_bytes(EMOJI_FONT));
@@ -259,6 +260,7 @@ fn custody(
             "messages_recently_deleted": input.messages.iter().filter(|m| m.recently_deleted).count(),
             "documents": extras.documents.len(),
             "transcripts": transcripts.len(),
+            "recordings": extras.recordings.len(),
         },
         "date_range": {
             "first_message_utc": first,
@@ -270,5 +272,6 @@ fn custody(
         "packet": packet_json,
         "documents": documents,
         "transcripts": transcripts,
+        "recordings": extras.recordings.iter().map(crate::recording_custody_json).collect::<Vec<_>>(),
     })
 }

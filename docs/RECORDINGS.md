@@ -1187,3 +1187,38 @@ section 0's limits).
   skipped under 16 GB, Original playback only up to 150 MiB, MP3/ADTS in Windows mode (2.2,
   6.2, 6.4); format fixtures and multi-track mixing (4.6a); both databases looked for in every
   domain (2.1).
+
+- 2026-12-03 (BACKEND, while building; UI please mirror): `VoiceMemosFound.database_hashes`
+  (the Voice Memos databases' SHA-256, for custody); `RecordingTurnText` gains `end_ms` and
+  `may_flag` (informational; FLAG gating stays on the who prefix) and `ReviewRecordings` gains
+  `no_date` (5.2); vault-core `recording_turns(id)` gives one recording's turns with decisions
+  (transcript segments as voice 0 when not separated or stale); the `speaker_card` command's
+  Rust function is `recordings::speaker_card` and the pure builder `build_speaker_card`;
+  `PersonChoice.messages` is 0 for now (people sorted by name). `bench.py run` takes an
+  optional 7th argument, the `recording_bench` JSON, for `s_per_separate_minute`.
+
+- 2026-12-03 (UI builder; BACKEND follows it): (a) the section 6 error codes are new
+  `desktop::ErrorCode` variants, so on the wire they are PascalCase like the existing ones:
+  `TooLong`, `SpeakersMissing`, `ModelMissing`, `UnsupportedAudio`, `Decode`, `Locked`
+  (`NotFound` and `Busy` already exist); (b) `case_review::ReviewSection` gains `Recordings`,
+  between `VoiceNotes` and `Checks`, for the morning review's "Recorded conversations" section
+  (5.2); (c) `OvernightCounts` gains `recordings_relisten_named: u64`, the recordings that will
+  be listened to again although she already named their voices, so the overnight before state
+  can show the "Listening again ... clears your choices" line of 1.2 (0 = no line). UI-only, no
+  backend change: every new TS field stays optional (`?:`) until the backend lands, so today's
+  backend still type-checks; the import job's `info` carries the chosen Voice Memos count for
+  the progress words; `pickFiles` for recordings filters on the extension list of 1.1; the
+  timeline's "Matched in a machine transcript" line reads `TimelinePage.transcript_matches` (3).
+
+- 2026-12-03 (wiring, after both merges): the backend follows the UI builder's entry (PascalCase
+  error codes, `ReviewSection::Recordings`, `recordings_relisten_named`). `PersonChoice.messages`
+  now counts the messages each person sent (vault-core `messages_by_sender()`), people sorted by
+  that count, then name. `ImportDone.recordings` is `{added, already_present,
+  listed_not_in_backup}` or null when no Voice Memos were chosen; a Voice Memos only import
+  returns a zero message summary whose `record_id` is the recordings' own extraction record.
+  `recording_audio` uses the mode the last `recording_playback` call chose for that recording
+  (so "Play in parts" sticks) and calls it with `force_windows: false` when there was none.
+  `TranscribeStatus` gains `speakers_present`, `speakers_download_bytes`,
+  `speakers_attribution`, `recordings_total`, `recordings_listened`; downloading or importing
+  the speech files also brings the speaker files, and removing them removes both. Test-only:
+  vault-core `testkit_execute(sql)` (feature `testkit`) to tamper with a test vault.

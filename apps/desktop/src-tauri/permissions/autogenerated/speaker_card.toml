@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-speaker-card"
+description = "Enables the speaker_card command without any pre-configured scope."
+commands.allow = ["speaker_card"]
+
+[[permission]]
+identifier = "deny-speaker-card"
+description = "Denies the speaker_card command without any pre-configured scope."
+commands.deny = ["speaker_card"]

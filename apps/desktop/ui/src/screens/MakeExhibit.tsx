@@ -12,6 +12,9 @@ import { SyncedFolderDialog, syncedPick, type SyncedPick } from "../components/S
 import { Details } from "../components/Fold.tsx";
 import { orderedSteps, stagedFraction, useTimeLeft } from "../lib/jobSteps.ts";
 import { cancelJob, clearJob, trackJob, useJob } from "../state/jobs.ts";
+import type { RecordingSummary } from "../ipc-types.ts";
+import { ExhibitRecordings } from "../components/ExhibitRecordings.tsx";
+import { audioSizeWords, recordingsInDates } from "../lib/recordings.ts";
 
 /** What each exported file is, in words. */
 export const FILE_WORDS: Record<ExportFileKind, string> = {
@@ -22,8 +25,14 @@ export const FILE_WORDS: Record<ExportFileKind, string> = {
   DocumentCopy: "Copy of a document with the page numbers the court uses",
   ChronologyDocx: "List of events, for Word",
   ChronologyXlsx: "List of events, for Excel",
+  RecordingAudio: "Copy of a recording, exactly as it came in",
   Checksums: "Fingerprints of every file above",
 };
+
+/** Nothing to make: no messages, documents or recordings match. */
+export function previewEmpty(p: ExportPreview): boolean {
+  return p.selected_messages + p.documents + (p.recordings ?? 0) === 0;
+}
 
 /** What an exhibit folder holds, for the cloud-folder warning. */
 export const EXHIBIT_SYNC_WHAT = "The exhibit's messages, full-size pictures and lists";
@@ -102,6 +111,10 @@ export function MakeExhibit() {
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [synced, setSynced] = useState<SyncedPick | null>(null);
+  // Recordings (RECORDINGS.md 5.3): those inside the dates until she changes the list herself.
+  const [recs, setRecs] = useState<RecordingSummary[]>([]);
+  const [recPick, setRecPick] = useState<string[] | null>(null);
+  const [includeAudio, setIncludeAudio] = useState(true);
   const job = useJob("export");
   const shownDoneRef = useRef(false);
   const view: Step = job?.running ? "making" : job?.done?.result ? "done" : step;
@@ -136,6 +149,7 @@ export function MakeExhibit() {
       (p) => setDocs(p.items.flatMap((i) => ("Document" in i ? [i.Document] : []))),
       () => undefined,
     );
+    api.recordingsList().then(setRecs, () => undefined);
     api.timeline({ ...base, kinds: ["Document"], tag: EXHIBIT_TAG }).then(
       (p) => setDocIds(p.items.flatMap((i) => ("Document" in i ? [i.Document.id] : []))),
       () => undefined,
@@ -148,6 +162,11 @@ export function MakeExhibit() {
   const handles = useMemo(() => new Map((people?.handles ?? []).map((h) => [h.key, h])), [people]);
   const datesBad = since && until && since > until;
   const labelOk = /^[A-Za-z0-9]{1,4}$/.test(label);
+
+  const recIds =
+    recPick ??
+    (datesBad ? [] : recordingsInDates(recs, since ? localToUtc(since, null, tz) : null, until ? localEndOfDayUtc(until, tz) : null));
+  const toggleRec = (id: string) => setRecPick(recIds.includes(id) ? recIds.filter((x) => x !== id) : [...recIds, id]);
 
   const spec = (outDir: string | null): ExportSpec => ({
     selection: {
@@ -170,10 +189,12 @@ export function MakeExhibit() {
     chronology_xlsx: chronXlsx,
     chronology_private_notes: (chronDocx || chronXlsx) && privateNotes,
     print_tag_names: printTags,
+    recording_ids: recIds,
+    include_recording_audio: includeAudio,
   });
 
   const liveTags = chosenTags.filter((t) => tags.some((x) => x.tag === t));
-  const whatReady = !datesBad && ((mode === "conversations" ? chats.length > 0 : liveTags.length > 0) || docIds.length > 0);
+  const whatReady = !datesBad && ((mode === "conversations" ? chats.length > 0 : liveTags.length > 0) || docIds.length > 0 || recIds.length > 0);
 
   const check = async () => {
     setBusy(true);
@@ -368,6 +389,16 @@ export function MakeExhibit() {
             </div>
           </details>
 
+          <ExhibitRecordings
+            recs={recs}
+            chosen={recIds}
+            onToggle={toggleRec}
+            includeAudio={includeAudio}
+            onAudio={setIncludeAudio}
+            tz={tz}
+            onChanged={(r) => setRecs((rs) => rs.map((x) => (x.id === r.id ? r : x)))}
+          />
+
           <ErrorBox error={error} />
           <div className="row">
             <button className="btn btn-primary btn-lg" disabled={!whatReady} onClick={() => setStep("details")} aria-describedby="what-why">
@@ -376,8 +407,8 @@ export function MakeExhibit() {
             <span className="hint" id="what-why">
               {!whatReady && !datesBad
                 ? mode === "tagged"
-                  ? "Choose at least one tag or document to continue."
-                  : "Choose at least one conversation or document to continue."
+                  ? "Choose at least one tag, document or recording to continue."
+                  : "Choose at least one conversation, document or recording to continue."
                 : ""}
             </span>
           </div>
@@ -512,11 +543,11 @@ export function MakeExhibit() {
       {view === "check" && preview && (
         <div className="stack">
           <PageHead
-            title={preview.selected_messages + preview.documents === 0 ? "Nothing to include yet" : `Exhibit ${label.toUpperCase()} is ready to make`}
+            title={previewEmpty(preview) ? "Nothing to include yet" : `Exhibit ${label.toUpperCase()} is ready to make`}
             lede={
-              preview.selected_messages + preview.documents === 0
+              previewEmpty(preview)
                 ? "Nothing matches these choices. Go back and choose something to include."
-                : `${plural(preview.selected_messages, "message")}${preview.context_messages ? ` plus ${plural(preview.context_messages, "message")} of context` : ""}${preview.documents ? ` and ${plural(preview.documents, "document")}` : ""}.`
+                : `${plural(preview.selected_messages, "message")}${preview.context_messages ? ` plus ${plural(preview.context_messages, "message")} of context` : ""}${preview.documents ? `, ${plural(preview.documents, "document")}` : ""}${preview.recordings ? `, ${plural(preview.recordings, "recording")}` : ""}.`
             }
           />
           <dl className="facts">
@@ -532,6 +563,15 @@ export function MakeExhibit() {
             </dd>
             <dt>Pictures and files</dt>
             <dd>{plural(preview.attachments, "attachment")}</dd>
+            {(preview.recordings ?? 0) > 0 && (
+              <>
+                <dt>Recordings</dt>
+                <dd>
+                  {plural(preview.recordings ?? 0, "recording")} with machine-made transcripts
+                  {(preview.recording_audio_bytes ?? 0) > 0 ? `, and the audio files (${audioSizeWords(preview.recording_audio_bytes ?? 0)})` : ", without the audio files"}
+                </dd>
+              </>
+            )}
             <dt>Page numbers</dt>
             <dd>
               Start at {preview.bates_prefix}
@@ -540,14 +580,14 @@ export function MakeExhibit() {
             <dt>Times shown in</dt>
             <dd>{tz.replace(/_/g, " ")} (and UTC)</dd>
           </dl>
-          {preview.warnings.filter((w) => !(preview.selected_messages + preview.documents === 0 && /^Nothing matches/.test(w))).map((w) => (
+          {preview.warnings.filter((w) => !(previewEmpty(preview) && /^Nothing matches/.test(w))).map((w) => (
             <div key={w} className="msg msg-warn">
               {w}
             </div>
           ))}
           <ErrorBox error={error} />
           <div className="row">
-            <button className="btn btn-primary btn-lg" onClick={() => void make()} disabled={preview.selected_messages + preview.documents === 0}>
+            <button className="btn btn-primary btn-lg" onClick={() => void make()} disabled={previewEmpty(preview)}>
               Choose a folder and make it
             </button>
             <button className="btn btn-quiet" onClick={() => setStep("details")}>

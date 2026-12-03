@@ -115,6 +115,8 @@ pub fn source_for(item: &BatchItem) -> AnswerSource {
             // notice beside it (words the app heard, which may be misheard).
             ItemKind::VoiceNote => "voice note".into(),
             ItemKind::Message => "message".into(),
+            // A turn of a recorded conversation's machine transcript (with the transcript notice).
+            ItemKind::Recording => "recording".into(),
         },
         when_utc: item.when_utc,
         who: item.who.clone(),
@@ -177,7 +179,8 @@ fn check_flag(body: &str, batch: &Batch) -> Option<CheckedFlag> {
         return None;
     };
     let item = batch.get(label)?;
-    if item.kind == ItemKind::Document {
+    if item.kind == ItemKind::Document || (item.kind == ItemKind::Recording && !may_flag_turn(item))
+    {
         return None;
     }
     if !sender_matches(sender, item) {
@@ -201,6 +204,13 @@ fn check_flag(body: &str, batch: &Batch) -> Option<CheckedFlag> {
         quote: exact,
         from_me: item.from_me,
     })
+}
+
+/// A recording turn may carry a FLAG only when she named its voice as herself or a person in
+/// the case (lines of unnamed voices, "Not sure" and "Someone else" are NOTE-only).
+fn may_flag_turn(item: &BatchItem) -> bool {
+    let who = item.who.as_str();
+    !(who.starts_with("Voice ") || who.starts_with("Someone else") || who.is_empty())
 }
 
 /// The item's own words (a voice note line without its "(voice note transcript)" ending).

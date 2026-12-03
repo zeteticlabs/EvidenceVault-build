@@ -37,6 +37,7 @@ import type {
   Message,
   Note,
   RecentVault,
+  RecordingSummary,
   Settings,
   TimelineItem,
   TimelinePage,
@@ -46,6 +47,8 @@ import { EXPORT_CHAT, addVoiceNotes, buildSampleCase, rng, threadsFor, whatsappT
 import { createMockAssistant } from "./assistant.ts";
 import { createMockTranscribe } from "./transcribe.ts";
 import { createMockOvernight, type OvernightCaseState } from "./overnight.ts";
+import { createMockRecordings } from "./recordings.ts";
+import { plural } from "../lib/format.ts";
 
 /** A vault the mock holds in memory. */
 export interface MockVault {
@@ -100,12 +103,28 @@ function record(kind: ExtractionRecord["source_kind"], path: string, selection: 
 
 /** Timeline sort key: dated items by time, undated documents last. */
 export function itemTime(item: TimelineItem): string | null {
+  if ("Recording" in item) return item.Recording.recorded_utc;
   return "Message" in item ? item.Message.sent_utc : item.Document.document_date_utc;
 }
 
-/** Stable id of a timeline item (message GUID or document id). */
+/** Stable id of a timeline item (message GUID, document id or recording id). */
 export function itemId(item: TimelineItem): string {
+  if ("Recording" in item) return item.Recording.id;
   return "Message" in item ? item.Message.guid : item.Document.id;
+}
+
+/** Puts recordings into a sorted timeline at their shown time (no time: after everything). */
+export function withRecordings(items: TimelineItem[], recs: RecordingSummary[]): TimelineItem[] {
+  if (recs.length === 0) return items;
+  const all: TimelineItem[] = [...items, ...recs.map((r) => ({ Recording: r }))];
+  return all.sort((a, b) => {
+    const ta = itemTime(a);
+    const tb = itemTime(b);
+    if (ta === null && tb === null) return 0;
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    return ta.localeCompare(tb);
+  });
 }
 
 /** Every item of a case in timeline order (documents' text trimmed to a 300-char preview). */
@@ -195,12 +214,27 @@ export function filterItems(
   items: TimelineItem[],
   q: TimelineQuery,
   c: Pick<SampleCase, "handles" | "chats" | "tags">,
+  /** Title and transcript search for recordings (the vault searches both). */
+  recordingMatches?: (id: string, query: string) => { title: boolean; transcript: boolean },
 ): TimelineItem[] {
   const text = q.text?.trim().toLowerCase() ?? "";
   const names = new Map(c.handles.map((h) => [h.key, `${h.display_name ?? ""} ${h.raw}`.toLowerCase()]));
   return items.filter((item) => {
     const isMsg = "Message" in item;
-    if (q.kinds.length > 0 && !q.kinds.includes(isMsg ? "Message" : "Document")) return false;
+    const kind = isMsg ? "Message" : "Recording" in item ? "Recording" : "Document";
+    if (q.kinds.length > 0 && !q.kinds.includes(kind)) return false;
+    if ("Recording" in item) {
+      const t = item.Recording.recorded_utc;
+      if (q.since && (t === null || t < q.since)) return false;
+      if (q.until && (t === null || t > q.until)) return false;
+      if (q.tag && !c.tags.get(item.Recording.id)?.has(q.tag)) return false;
+      if (q.chat_guids.length > 0 || q.handle_keys.length > 0) return false;
+      if (text) {
+        const m = recordingMatches?.(item.Recording.id, q.text ?? "");
+        if (!m || (!m.title && !m.transcript)) return false;
+      }
+      return true;
+    }
     const t = itemTime(item);
     if (q.since && (t === null || t < q.since)) return false;
     if (q.until && (t === null || t > q.until)) return false;
@@ -221,7 +255,7 @@ export function filterItems(
           .map((k) => c.handles.find((h) => h.key === k)?.raw ?? k);
         if (!searchMatches(q.text ?? "", hay, numbers)) return false;
       }
-    } else {
+    } else if ("Document" in item) {
       if (q.chat_guids.length > 0 || q.handle_keys.length > 0) return false;
       if (text) {
         const d = item.Document;
@@ -380,7 +414,7 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
     return v;
   };
   const items = (v: MockVault): TimelineItem[] => {
-    if (!v.sorted) v.sorted = sortedItems(v.data);
+    if (!v.sorted) v.sorted = withRecordings(sortedItems(v.data), recordings.summaries(v.path));
     return v.sorted;
   };
   const lock = (reason: "Idle" | "User" | "OvernightDone") => {
@@ -462,6 +496,8 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
     isCancelled,
     messages: () => (unlocked ? (vaults.get(unlocked)?.data.messages ?? []) : []),
     name: nameOf,
+    // Read at call time: `recordings` is made below.
+    recordingSources: () => (unlocked ? recordings.askSources() : []),
   });
   const openVault = (): MockVault | null => (unlocked ? (vaults.get(unlocked) ?? null) : null);
   const overnight = createMockOvernight({
@@ -481,6 +517,11 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
     speech: { present: () => speechState.present(), install: () => speechState.install() },
     lock: (reason) => lock(reason),
     timeScale,
+    // Read at call time: `recordings` is made just below.
+    recordings: {
+      counts: () => (openVault() ? recordings.overnight() : {}),
+      review: () => (openVault() ? recordings.review() : null),
+    },
   });
   const { state: speechState, ...transcribeHandlers } = createMockTranscribe({
     params,
@@ -489,6 +530,22 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
     isCancelled,
     voice: () => openVault()?.voice ?? [],
     transcripts: () => openVault()?.ov.transcripts ?? null,
+    busy: () => overnight.busy(),
+    timeScale,
+    recordings: () => (openVault() ? recordings.counts() : { recordings: 0, recordings_listened: 0 }),
+  });
+  const recordings = createMockRecordings({
+    params,
+    emit,
+    newJob,
+    isCancelled,
+    vault: () => vault(),
+    sessionHasMemos: (session) => {
+      const s = sessions.get(session);
+      return s ? !!s.whatsapp : null;
+    },
+    speechPresent: () => speechState.present(),
+    tz: () => settings.default_timezone,
     busy: () => overnight.busy(),
     timeScale,
   });
@@ -508,6 +565,7 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
     ...assistantHandlers,
     ...transcribeHandlers,
     ...overnight.handlers,
+    ...recordings.handlers,
     async window_minimize() {
       return null;
     },
@@ -601,7 +659,22 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
       }
       const tagCounts = new Map<string, number>();
       for (const set of d.tags.values()) for (const t of set) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
-      const { path, overnight: run, next_step: next } = overnight.casePath(v);
+      const { path: basePath, overnight: run, next_step: next } = overnight.casePath(v);
+      const rc = recordings.counts();
+      // Step 1 is done with messages OR recordings (RECORDINGS.md 1.1).
+      const path = {
+        ...basePath,
+        steps: basePath.steps.map((s) =>
+          s.id !== "Messages" || rc.recordings === 0
+            ? s
+            : {
+                ...s,
+                state: "Done" as const,
+                detail: [d.messages.length > 0 ? plural(d.messages.length, "message") : null, plural(rc.recordings, "recording")].filter(Boolean).join(", "),
+              },
+        ),
+        next: basePath.next === "Messages" && rc.recordings > 0 ? (basePath.steps.find((s) => s.id === "Documents")?.state === "Todo" ? "Documents" : "Overnight") : basePath.next,
+      };
       return {
         path,
         overnight: run,
@@ -617,6 +690,7 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
           last_utc: dated[dated.length - 1] ?? null,
           records: v.records,
           tags: [...tagCounts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count),
+          ...rc,
         },
         exhibits_made: v.exhibits_made,
         next_step: next,
@@ -710,6 +784,7 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
         device: null,
         has_messages: true,
         whatsapp: encrypted ? ["WhatsApp"] : [],
+        voice_memos: encrypted ? 3 : 0,
       };
     },
     async source_threads({ session }) {
@@ -813,21 +888,33 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
       const v = vault();
       notBusy();
       if (!sessions.has(session)) throw err("NotFound", "That source was closed. Please choose it again.");
-      if (selection.chat_guids.length === 0 && selection.handle_keys.length === 0) {
-        throw err("InvalidInput", "Choose at least one conversation.");
+      const memoKeys = selection.recordings ?? [];
+      if (selection.chat_guids.length === 0 && selection.handle_keys.length === 0 && memoKeys.length === 0) {
+        throw err("InvalidInput", "Choose at least one conversation or recording.");
       }
       const job = newJob();
-      const stages: Array<[ImportStage, number]> = [
-        ["Opening", 3],
-        ["ReadingContacts", 4],
-        ["ReadingMessages", 2400],
-        ["CopyingAttachments", 84],
-        ["Saving", 2400],
-        ["Checking", 120],
-      ];
+      const onlyMemos = selection.chat_guids.length === 0 && selection.handle_keys.length === 0;
+      let recSummary: import("../ipc-types.ts").RecordingImportSummary | null = null;
+      const stages: Array<[ImportStage, number]> = onlyMemos
+        ? [
+            ["Opening", 3],
+            ["Saving", 3],
+            ["Checking", 3],
+          ]
+        : [
+            ["Opening", 3],
+            ["ReadingContacts", 4],
+            ["ReadingMessages", 2400],
+            ["CopyingAttachments", 84],
+            ["Saving", 2400],
+            ["Checking", 120],
+          ];
       void (async () => {
         await delay(200);
         for (const [stage, total] of stages) {
+          if (stage === "Saving" && memoKeys.length > 0) {
+            recSummary = await recordings.importMemos(job, memoKeys, (p) => emit("import-progress", p));
+          }
           const steps = 8;
           for (let s = 1; s <= steps; s += 1) {
             if (jobs.get(job)?.cancelled) {
@@ -839,7 +926,7 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
             emit("import-progress", { job, stage, done, total, message: null });
           }
         }
-        const incoming = buildSampleCase(2860, 0, selection.chat_guids.length ? selection.chat_guids : null);
+        const incoming = onlyMemos ? emptyCase() : buildSampleCase(2860, 0, selection.chat_guids.length ? selection.chat_guids : null);
         const have = new Set(v.data.messages.map((m) => m.guid));
         const fresh = incoming.messages.filter(
           (m) => !have.has(m.guid) && (!selection.since || m.sent_utc >= selection.since) && (!selection.until || m.sent_utc <= selection.until),
@@ -856,12 +943,17 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
         v.data.chats.push(...newChats);
         v.sorted = null;
         const label = sessions.get(session)?.label ?? "backup";
-        const rec = record({ IosBackup: { encrypted: true } }, label, `${selection.chat_guids.length} conversations`);
+        const rec = record(
+          { IosBackup: { encrypted: true } },
+          label,
+          [selection.chat_guids.length ? `${selection.chat_guids.length} conversations` : null, memoKeys.length ? `${memoKeys.length} Voice Memos recordings` : null].filter(Boolean).join(" and "),
+        );
         v.records.push(rec);
         const missing = atts.filter((a) => a.missing).length;
         emit("import-done", {
           job,
           error: null,
+          recordings: recSummary,
           summary: {
             record_id: rec.id,
             record_added: true,
@@ -968,7 +1060,12 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
     async timeline({ query }) {
       await delay(60);
       const v = vault();
-      return pageItems(filterItems(items(v), query, v.data), query);
+      const page = pageItems(filterItems(items(v), query, v.data, recordings.matches), query);
+      const text = query.text?.trim();
+      const transcript_matches = text
+        ? recordings.summaries().filter((r) => recordings.matches(r.id, text).transcript).map((r) => r.id)
+        : [];
+      return { ...page, transcript_matches };
     },
     async message_context({ guid, mode }) {
       await delay(120);
@@ -1066,8 +1163,13 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
       const c = exportCounts(spec);
       const warnings: string[] = [];
       if (c.missing > 0) warnings.push(`${c.missing} pictures were listed in these messages but were missing from the backup. The PDF says so where each one belongs.`);
-      if (c.picked === 0 && spec.document_ids.length === 0) warnings.push("Nothing matches these choices yet.");
+      const recs = recordings.summaries().filter((r) => (spec.recording_ids ?? []).includes(r.id));
+      if (c.picked === 0 && spec.document_ids.length === 0 && recs.length === 0) warnings.push("Nothing matches these choices yet.");
+      const unnamed = recs.filter((r) => r.state === "NeedsNames").length;
+      if (unnamed > 0) warnings.push(`${unnamed === 1 ? "1 recording has" : `${unnamed} recordings have`} voices that are not named yet. ${unnamed === 1 ? "Its" : "Their"} transcript shows them as Voice 1, Voice 2.`);
       return {
+        recordings: recs.length,
+        recording_audio_bytes: spec.include_recording_audio === false ? 0 : recs.reduce((a, r) => a + r.size_bytes, 0),
         selected_messages: c.picked,
         context_messages: c.context,
         gaps: c.gaps,
@@ -1087,7 +1189,8 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
       const job = newJob();
       void (async () => {
         const stages = ["Gathering", "Rendering", "Writing", "Hashing"] as const;
-        const pages = Math.max(2, Math.ceil((c.chosen.length + c.context) / 9) + spec.document_ids.length + 1);
+        const recs = recordings.summaries().filter((r) => (spec.recording_ids ?? []).includes(r.id));
+      const pages = Math.max(2, Math.ceil((c.chosen.length + c.context) / 9) + spec.document_ids.length + 1 + recs.length * 3);
         for (const stage of stages) {
           for (let s = 1; s <= 6; s += 1) {
             if (jobs.get(job)?.cancelled) {
@@ -1119,7 +1222,11 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
           ...(spec.chronology_docx ? [{ path: `${dir}/List of events.docx`, kind: "ChronologyDocx" as const, sha256: hex(), size_bytes: 28_000 + c.chosen.length * 90 }] : []),
           ...(spec.chronology_xlsx ? [{ path: `${dir}/List of events.xlsx`, kind: "ChronologyXlsx" as const, sha256: hex(), size_bytes: 16_000 + c.chosen.length * 60 }] : []),
         ];
-        docFiles.push(...copies, ...chronology);
+        const audio =
+          spec.include_recording_audio === false
+            ? []
+            : recs.map((r, i) => ({ path: `${dir}/recordings/R-${i + 1} ${r.file_name}`, kind: "RecordingAudio" as const, sha256: r.sha256, size_bytes: r.size_bytes }));
+        docFiles.push(...copies, ...chronology, ...audio);
         emit("export-done", {
           job,
           error: null,
@@ -1198,8 +1305,16 @@ export function createMockBackend(opts: { timeScale?: number; params?: string } 
       if (pickOneDrive && !defaultPath) return "C:\\Users\\example\\OneDrive\\Documents";
       return defaultPath ? `${defaultPath}\\Evidence Vault exhibits` : "/Users/example/Documents/Evidence";
     },
-    async pickFiles() {
+    async pickFiles(_title, filter) {
       await delay(150);
+      if (filter?.extensions.includes("m4a")) {
+        return [
+          "/Users/example/Downloads/School gate 2025-04-14 08.05.12.m4a",
+          "/Users/example/Downloads/Recording_20250419_171500.wav",
+          "/Users/example/Downloads/Voicemail from Alex.mp3",
+          "/Users/example/Desktop/Soccer pickup.m4a",
+        ];
+      }
       return [
         "/Users/example/Downloads/Parenting plan (signed).pdf",
         "/Users/example/Downloads/Re pickup on Friday.eml",

@@ -102,12 +102,40 @@ fn decode_source(
     extension: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<Audio> {
+    decode_any(source, extension, None, cancel)
+}
+
+/// Decodes only `[start_ms, start_ms + len_ms)` of the audio in `source` (a file, a vault blob
+/// reader wrapped in symphonia's `ReadOnlySource`, ...), decoding from the start and keeping
+/// only that window, so a long recording is never held in memory whole. The samples are
+/// exactly those of [`decode_bytes`] in that window; past the end gives no samples.
+pub fn decode_window(
+    source: Box<dyn MediaSource>,
+    extension: Option<&str>,
+    start_ms: u64,
+    len_ms: u64,
+    cancel: &AtomicBool,
+) -> Result<Audio> {
+    let rate = u64::from(SAMPLE_RATE);
+    let start = usize::try_from(start_ms * rate / 1000).unwrap_or(usize::MAX);
+    let end = usize::try_from((start_ms + len_ms) * rate / 1000).unwrap_or(usize::MAX);
+    decode_any(source, extension, Some((start, end)), cancel)
+}
+
+fn decode_any(
+    source: Box<dyn MediaSource>,
+    extension: Option<&str>,
+    window: Option<(usize, usize)>,
+    cancel: &AtomicBool,
+) -> Result<Audio> {
     let mut hint = Hint::new();
     if let Some(ext) = extension {
         hint.with_extension(&ext.to_ascii_lowercase());
     }
     // A malformed file must never take the app down: decoders are third-party code.
-    match catch_unwind(AssertUnwindSafe(|| decode_inner(source, &hint, cancel))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        decode_inner(source, &hint, window, cancel)
+    })) {
         Ok(r) => r,
         Err(_) => Err(TranscribeError::Decode(
             "the audio file could not be read (it may be damaged)".into(),
@@ -115,7 +143,12 @@ fn decode_source(
     }
 }
 
-fn decode_inner(source: Box<dyn MediaSource>, hint: &Hint, cancel: &AtomicBool) -> Result<Audio> {
+fn decode_inner(
+    source: Box<dyn MediaSource>,
+    hint: &Hint,
+    window: Option<(usize, usize)>,
+    cancel: &AtomicBool,
+) -> Result<Audio> {
     let mss = MediaSourceStream::new(source, Default::default());
     let probed = symphonia::default::get_probe()
         .format(
@@ -133,30 +166,222 @@ fn decode_inner(source: Box<dyn MediaSource>, hint: &Hint, cancel: &AtomicBool) 
             }
         })?;
     let mut format = probed.format;
-    let track = format
+    // Every audio track (a layered Voice Memos .qta has two): each is decoded on its own and
+    // they are mixed, never silently only the first.
+    let params: Vec<(u32, CodecParameters)> = format
         .tracks()
         .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or_else(|| TranscribeError::Unsupported("the file has no audio track".into()))?;
-    let track_id = track.id;
-    let params = track.codec_params.clone();
-    let mut out = Mono16k::new(cancel);
-    out.declared_ms = match (params.n_frames, params.sample_rate) {
-        (Some(frames), Some(rate)) if rate > 0 => Some(
-            frames.saturating_sub(u64::from(params.delay.unwrap_or(0))) * 1000 / u64::from(rate),
-        ),
-        _ => None,
-    };
-    out.gaps.units_per_sec = match params.time_base {
-        Some(tb) if tb.numer > 0 => u64::from(tb.denom) / u64::from(tb.numer),
-        _ => params.sample_rate.map(u64::from).unwrap_or(0),
-    };
-    if params.codec == CODEC_TYPE_OPUS {
-        decode_opus(&mut *format, track_id, &params, &mut out)?;
-    } else {
-        decode_symphonia(&mut *format, track_id, &params, &mut out)?;
+        .filter(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .map(|t| (t.id, t.codec_params.clone()))
+        .collect();
+    if params.is_empty() {
+        return Err(TranscribeError::Unsupported(
+            "the file has no audio track".into(),
+        ));
     }
-    out.finish()
+    if params.len() > MAX_TRACKS {
+        return Err(TranscribeError::Unsupported(format!(
+            "This recording has more sound layers than this app can mix ({}).",
+            params.len()
+        )));
+    }
+    let mut tracks = Vec::with_capacity(params.len());
+    for (id, p) in &params {
+        let mut out = Mono16k::new(cancel, window);
+        out.declared_ms = match (p.n_frames, p.sample_rate) {
+            (Some(frames), Some(rate)) if rate > 0 => Some(
+                frames.saturating_sub(u64::from(p.delay.unwrap_or(0))) * 1000 / u64::from(rate),
+            ),
+            _ => None,
+        };
+        out.gaps.units_per_sec = match p.time_base {
+            Some(tb) if tb.numer > 0 => u64::from(tb.denom) / u64::from(tb.numer),
+            _ => p.sample_rate.map(u64::from).unwrap_or(0),
+        };
+        tracks.push(Track {
+            id: *id,
+            decoder: TrackDecoder::new(p)?,
+            out,
+            good: 0,
+            bad: 0,
+            ended: false,
+        });
+    }
+    while let Some(packet) = next_packet(&mut *format)? {
+        let Some(t) = tracks
+            .iter_mut()
+            .find(|t| t.id == packet.track_id() && !t.ended)
+        else {
+            continue;
+        };
+        match t.decoder.decode(&packet, &mut t.out)? {
+            Decoded::Good => t.good += 1,
+            Decoded::Bad => t.bad += 1,
+            Decoded::Skip => {}
+            Decoded::End => t.ended = true,
+        }
+        // A window is done once every track has produced its last sample.
+        if window.is_some() && tracks.iter().all(|t| t.ended || t.out.past_window()) {
+            break;
+        }
+    }
+    let mut audios = Vec::with_capacity(tracks.len());
+    for mut t in tracks {
+        if t.good == 0 && t.bad > 0 {
+            return Err(TranscribeError::Decode(
+                "the audio file is damaged (no part of it could be decoded)".into(),
+            ));
+        }
+        t.out.skipped_packets += t.bad;
+        audios.push(t.out.finish()?);
+    }
+    Ok(mix(audios))
+}
+
+/// Most audio tracks mixed together.
+const MAX_TRACKS: usize = 4;
+
+/// Mixes decoded tracks to one: summed, then scaled by 1/tracks, as long as the longest.
+fn mix(mut audios: Vec<Audio>) -> Audio {
+    if audios.len() == 1 {
+        return audios.remove(0);
+    }
+    let n = audios.len();
+    let len = audios.iter().map(|a| a.samples.len()).max().unwrap_or(0);
+    let mut samples = vec![0f32; len];
+    for a in &audios {
+        for (s, x) in samples.iter_mut().zip(&a.samples) {
+            *s += x;
+        }
+    }
+    let k = 1.0 / n as f32;
+    for s in &mut samples {
+        *s = (*s * k).clamp(-1.0, 1.0);
+    }
+    Audio {
+        samples,
+        skipped_packets: audios.iter().map(|a| a.skipped_packets).sum(),
+        declared_ms: audios.iter().filter_map(|a| a.declared_ms).max(),
+        missing_ms: audios.iter().map(|a| a.missing_ms).max().unwrap_or(0),
+    }
+}
+
+/// One audio track being decoded.
+struct Track<'a> {
+    id: u32,
+    decoder: TrackDecoder,
+    out: Mono16k<'a>,
+    good: u64,
+    bad: u64,
+    ended: bool,
+}
+
+enum Decoded {
+    Good,
+    Bad,
+    /// Nothing to decode in this packet.
+    Skip,
+    /// The track's stream ended early.
+    End,
+}
+
+/// A track's decoder: symphonia for most codecs, `opus-decoder` for Opus.
+enum TrackDecoder {
+    Symphonia {
+        decoder: Box<dyn symphonia::core::codecs::Decoder>,
+        buf: Option<SampleBuffer<f32>>,
+    },
+    Opus {
+        decoder: Box<OpusDecoder>,
+        pcm: Vec<f32>,
+        channels: usize,
+        /// Samples the encoder put in front of the sound (Ogg "pre-skip").
+        skip: usize,
+    },
+}
+
+impl TrackDecoder {
+    fn new(params: &CodecParameters) -> Result<TrackDecoder> {
+        if params.codec == CODEC_TYPE_OPUS {
+            let channels = params.channels.map(|c| c.count()).unwrap_or(1);
+            if !(1..=2).contains(&channels) {
+                return Err(TranscribeError::Unsupported(format!(
+                    "Opus audio with {channels} channels is not supported"
+                )));
+            }
+            let decoder = OpusDecoder::new(SAMPLE_RATE, channels)
+                .map_err(|e| TranscribeError::Decode(format!("Opus decoder: {e:?}")))?;
+            return Ok(TrackDecoder::Opus {
+                decoder: Box::new(decoder),
+                // Up to 120 ms per packet.
+                pcm: vec![0f32; (SAMPLE_RATE as usize / 1000) * 120 * channels],
+                channels,
+                // Counted at 48 kHz.
+                skip: params.delay.map(|d| d as usize / 3).unwrap_or(0) * channels,
+            });
+        }
+        let decoder = symphonia::default::get_codecs()
+            .make(params, &DecoderOptions::default())
+            .map_err(|_| {
+                TranscribeError::Unsupported("the audio codec in this file is not supported".into())
+            })?;
+        Ok(TrackDecoder::Symphonia { decoder, buf: None })
+    }
+
+    /// Decodes one packet into `out`. Damaged packets are counted, not fatal.
+    fn decode(
+        &mut self,
+        packet: &symphonia::core::formats::Packet,
+        out: &mut Mono16k<'_>,
+    ) -> Result<Decoded> {
+        match self {
+            TrackDecoder::Symphonia { decoder, buf } => {
+                out.gaps.see(packet);
+                match decoder.decode(packet) {
+                    Ok(decoded) => {
+                        let spec = *decoded.spec();
+                        let frames = decoded.capacity() as u64;
+                        let b = match buf {
+                            Some(b)
+                                if b.capacity() >= decoded.capacity() * spec.channels.count() =>
+                            {
+                                b
+                            }
+                            _ => buf.insert(SampleBuffer::new(frames, spec)),
+                        };
+                        b.copy_interleaved_ref(decoded);
+                        out.push(b.samples(), spec.channels.count(), spec.rate)?;
+                        Ok(Decoded::Good)
+                    }
+                    Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                        Ok(Decoded::End)
+                    }
+                    Err(_) => Ok(Decoded::Bad),
+                }
+            }
+            TrackDecoder::Opus {
+                decoder,
+                pcm,
+                channels,
+                skip,
+            } => {
+                if packet.data.is_empty() {
+                    return Ok(Decoded::Skip);
+                }
+                out.gaps.see(packet);
+                match decoder.decode_float(&packet.data, pcm, false) {
+                    Ok(n) => {
+                        let len = (n * *channels).min(pcm.len());
+                        let start = (*skip).min(len);
+                        *skip -= start;
+                        out.push(&pcm[start..len], *channels, SAMPLE_RATE)?;
+                        Ok(Decoded::Good)
+                    }
+                    Err(_) => Ok(Decoded::Bad),
+                }
+            }
+        }
+    }
 }
 
 /// Collects mono samples at the source rate and resamples them to 16 kHz as it goes.
@@ -164,6 +389,10 @@ struct Mono16k<'a> {
     cancel: &'a AtomicBool,
     resampler: Option<(u32, sherpa_onnx::LinearResampler)>,
     samples: Vec<f32>,
+    /// Keep only samples `[start, end)` (16 kHz sample indexes), when set.
+    window: Option<(usize, usize)>,
+    /// 16 kHz samples produced so far (kept or not).
+    seen: usize,
     max_samples: usize,
     skipped_packets: u64,
     declared_ms: Option<u64>,
@@ -201,11 +430,13 @@ impl Gaps {
 }
 
 impl<'a> Mono16k<'a> {
-    fn new(cancel: &'a AtomicBool) -> Self {
+    fn new(cancel: &'a AtomicBool, window: Option<(usize, usize)>) -> Self {
         Mono16k {
             cancel,
             resampler: None,
             samples: Vec::new(),
+            window,
+            seen: 0,
             skipped_packets: 0,
             declared_ms: None,
             gaps: Gaps::default(),
@@ -231,7 +462,7 @@ impl<'a> Mono16k<'a> {
                 .collect()
         };
         if rate == SAMPLE_RATE {
-            self.samples.extend_from_slice(&mono);
+            self.keep(mono);
         } else {
             if self.resampler.as_ref().is_none_or(|(r, _)| *r != rate) {
                 let in_rate = i32::try_from(rate)
@@ -242,24 +473,47 @@ impl<'a> Mono16k<'a> {
                 self.resampler = Some((rate, rs));
             }
             if let Some((_, rs)) = &self.resampler {
-                self.samples.extend(rs.resample(&mono, false));
+                let out = rs.resample(&mono, false);
+                self.keep(out);
             }
         }
-        if self.samples.len() > self.max_samples {
+        if self.seen > self.max_samples {
             return Err(TranscribeError::TooLong(MAX_DURATION_SECS / 60));
         }
         Ok(())
     }
 
+    /// Appends 16 kHz mono samples, keeping only those inside the window (when there is one).
+    fn keep(&mut self, chunk: Vec<f32>) {
+        let first = self.seen;
+        self.seen += chunk.len();
+        match self.window {
+            None => self.samples.extend(chunk),
+            Some((start, end)) => {
+                let from = start.saturating_sub(first).min(chunk.len());
+                let to = end.saturating_sub(first).min(chunk.len());
+                if from < to {
+                    self.samples.extend_from_slice(&chunk[from..to]);
+                }
+            }
+        }
+    }
+
+    /// True once every sample of the window has been produced.
+    fn past_window(&self) -> bool {
+        self.window.is_some_and(|(_, end)| self.seen >= end)
+    }
+
     fn flush_resampler(&mut self) {
         if let Some((_, rs)) = self.resampler.take() {
-            self.samples.extend(rs.resample(&[], true));
+            let out = rs.resample(&[], true);
+            self.keep(out);
         }
     }
 
     fn finish(mut self) -> Result<Audio> {
         self.flush_resampler();
-        if self.samples.is_empty() {
+        if self.samples.is_empty() && self.seen == 0 {
             return Err(TranscribeError::Decode(
                 "the file holds no sound that could be decoded".into(),
             ));
@@ -280,97 +534,6 @@ impl<'a> Mono16k<'a> {
     }
 }
 
-/// Reads packets until the end of the stream. Damaged packets are skipped and counted (the
-/// transcript is then marked incomplete); if none decodes, the file is reported as damaged.
-fn decode_symphonia(
-    format: &mut dyn FormatReader,
-    track_id: u32,
-    params: &CodecParameters,
-    out: &mut Mono16k<'_>,
-) -> Result<()> {
-    let mut decoder = symphonia::default::get_codecs()
-        .make(params, &DecoderOptions::default())
-        .map_err(|_| {
-            TranscribeError::Unsupported("the audio codec in this file is not supported".into())
-        })?;
-    let mut buf: Option<SampleBuffer<f32>> = None;
-    let (mut good, mut bad) = (0u64, 0u64);
-    while let Some(packet) = next_packet(format)? {
-        if packet.track_id() != track_id {
-            continue;
-        }
-        out.gaps.see(&packet);
-        match decoder.decode(&packet) {
-            Ok(decoded) => {
-                let spec = *decoded.spec();
-                let frames = decoded.capacity() as u64;
-                let b = match &mut buf {
-                    Some(b) if b.capacity() >= decoded.capacity() * spec.channels.count() => b,
-                    _ => buf.insert(SampleBuffer::new(frames, spec)),
-                };
-                b.copy_interleaved_ref(decoded);
-                out.push(b.samples(), spec.channels.count(), spec.rate)?;
-                good += 1;
-            }
-            Err(SymError::DecodeError(_)) => bad += 1,
-            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(_) => bad += 1,
-        }
-    }
-    if good == 0 && bad > 0 {
-        return Err(TranscribeError::Decode(
-            "the audio file is damaged (no part of it could be decoded)".into(),
-        ));
-    }
-    out.skipped_packets += bad;
-    Ok(())
-}
-
-/// Opus packets from an Ogg or CAF file, decoded straight to 16 kHz.
-fn decode_opus(
-    format: &mut dyn FormatReader,
-    track_id: u32,
-    params: &CodecParameters,
-    out: &mut Mono16k<'_>,
-) -> Result<()> {
-    let channels = params.channels.map(|c| c.count()).unwrap_or(1);
-    if !(1..=2).contains(&channels) {
-        return Err(TranscribeError::Unsupported(format!(
-            "Opus audio with {channels} channels is not supported"
-        )));
-    }
-    let mut decoder = OpusDecoder::new(SAMPLE_RATE, channels)
-        .map_err(|e| TranscribeError::Decode(format!("Opus decoder: {e:?}")))?;
-    // Up to 120 ms per packet.
-    let mut pcm = vec![0f32; (SAMPLE_RATE as usize / 1000) * 120 * channels];
-    // Samples the encoder put in front of the sound (Ogg "pre-skip", counted at 48 kHz).
-    let mut skip = params.delay.map(|d| d as usize / 3).unwrap_or(0) * channels;
-    let (mut good, mut bad) = (0u64, 0u64);
-    while let Some(packet) = next_packet(format)? {
-        if packet.track_id() != track_id || packet.data.is_empty() {
-            continue;
-        }
-        out.gaps.see(&packet);
-        match decoder.decode_float(&packet.data, &mut pcm, false) {
-            Ok(n) => {
-                let len = (n * channels).min(pcm.len());
-                let start = skip.min(len);
-                skip -= start;
-                out.push(&pcm[start..len], channels, SAMPLE_RATE)?;
-                good += 1;
-            }
-            Err(_) => bad += 1,
-        }
-    }
-    if good == 0 && bad > 0 {
-        return Err(TranscribeError::Decode(
-            "the Opus audio is damaged (no part of it could be decoded)".into(),
-        ));
-    }
-    out.skipped_packets += bad;
-    Ok(())
-}
-
 /// The next packet, or `None` at the end of the stream.
 fn next_packet(format: &mut dyn FormatReader) -> Result<Option<symphonia::core::formats::Packet>> {
     match format.next_packet() {
@@ -381,4 +544,109 @@ fn next_packet(format: &mut dyn FormatReader) -> Result<Option<symphonia::core::
             "the audio file could not be read to the end: {e}"
         ))),
     }
+}
+
+/// [`decode_window`] over any reader (a vault blob reader): wrapped as a read-only,
+/// non-seekable source, so it is read once from the start and never held whole in memory.
+pub fn decode_window_reader<R: std::io::Read + Send + Sync + 'static>(
+    reader: R,
+    extension: Option<&str>,
+    start_ms: u64,
+    len_ms: u64,
+    cancel: &AtomicBool,
+) -> Result<Audio> {
+    decode_window(
+        Box::new(symphonia::core::io::ReadOnlySource::new(reader)),
+        extension,
+        start_ms,
+        len_ms,
+        cancel,
+    )
+}
+
+/// The codec of a recording's first audio track, as far as playback cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioCodec {
+    Aac,
+    Alac,
+    Mp3,
+    Opus,
+    Vorbis,
+    Flac,
+    /// Integer or float PCM.
+    Pcm,
+    Other,
+}
+
+/// Probes `data` (the whole file) for the codec of its first audio track. `None` when it is
+/// not audio the app can read. Never panics on a malformed file.
+pub fn probe_codec(data: Vec<u8>, extension: Option<&str>) -> Option<AudioCodec> {
+    use symphonia::core::codecs as c;
+    let mut hint = Hint::new();
+    if let Some(ext) = extension {
+        hint.with_extension(&ext.to_ascii_lowercase());
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(data)), Default::default());
+        let probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .ok()?;
+        let codec = probed
+            .format
+            .tracks()
+            .iter()
+            .map(|t| t.codec_params.codec)
+            .find(|&k| k != CODEC_TYPE_NULL)?;
+        let pcm = [
+            c::CODEC_TYPE_PCM_S16LE,
+            c::CODEC_TYPE_PCM_S16BE,
+            c::CODEC_TYPE_PCM_S24LE,
+            c::CODEC_TYPE_PCM_S24BE,
+            c::CODEC_TYPE_PCM_S32LE,
+            c::CODEC_TYPE_PCM_S32BE,
+            c::CODEC_TYPE_PCM_U8,
+            c::CODEC_TYPE_PCM_F32LE,
+            c::CODEC_TYPE_PCM_F32BE,
+        ];
+        Some(match codec {
+            k if k == c::CODEC_TYPE_AAC => AudioCodec::Aac,
+            k if k == c::CODEC_TYPE_ALAC => AudioCodec::Alac,
+            k if k == c::CODEC_TYPE_MP3 => AudioCodec::Mp3,
+            k if k == CODEC_TYPE_OPUS => AudioCodec::Opus,
+            k if k == c::CODEC_TYPE_VORBIS => AudioCodec::Vorbis,
+            k if k == c::CODEC_TYPE_FLAC => AudioCodec::Flac,
+            k if pcm.contains(&k) => AudioCodec::Pcm,
+            _ => AudioCodec::Other,
+        })
+    }))
+    .ok()
+    .flatten()
+}
+
+/// 16 kHz mono samples as a 16-bit PCM WAV file (for playback windows and test engines).
+pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    out.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
 }

@@ -201,6 +201,7 @@ fn a_packet_carries_only_its_own_transcripts() {
             }],
         }),
         documents: Vec::new(),
+        recordings: Vec::new(),
     };
 
     let without = packet("MSG-0004");

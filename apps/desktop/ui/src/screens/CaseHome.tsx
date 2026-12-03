@@ -9,6 +9,9 @@ import { MoreOptions } from "../components/Fold.tsx";
 import { homeSentence, needsContinue, refreshCaseHome, screenForStep, setCaseHome, stepAction, useCaseHome } from "../state/path.ts";
 import { trackJob, useJob } from "../state/jobs.ts";
 import { verifySentence } from "./verifyWords.ts";
+import { MicIcon } from "../components/RecordingPlayer.tsx";
+import { namesNeededLine } from "../lib/recordings.ts";
+import { openRecording } from "../state/recordingNav.ts";
 
 /**
  * Case home (docs/OVERNIGHT.md section 1.3): the case name, one sentence about where she is, a
@@ -50,6 +53,18 @@ export function CaseHomeScreen() {
     }
   };
 
+  // "Who is speaking?" (RECORDINGS.md 1.4): the first recording that needs her opens at its card.
+  const nameVoices = async () => {
+    try {
+      const pending = await api.speakersPending();
+      const first = pending[0];
+      if (first) openRecording(go, "home", first.recording.id);
+      else await refreshCaseHome();
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  };
+
   const skipDocuments = async () => {
     try {
       await api.pathSkipDocuments(true);
@@ -76,6 +91,8 @@ export function CaseHomeScreen() {
   const next = home.path.next;
   const nextStep = next ? home.path.steps.find((s) => s.id === next) : undefined;
   const showNext = !(stopped && next === "Overnight") && !live;
+  const recs = o.recordings ?? 0;
+  const awaiting = o.recordings_awaiting_names ?? 0;
   const title = settings.discreet_mode ? "Notebook" : (openCase?.case_name ?? o.case_name);
 
   return (
@@ -114,6 +131,20 @@ export function CaseHomeScreen() {
         </section>
       )}
 
+      {awaiting > 0 && !live && (
+        <section className="card card-status" aria-labelledby="names-title">
+          <h2 id="names-title" className="card-title">
+            {namesNeededLine(awaiting)}
+          </h2>
+          <p className="meta">Play each voice and say who it is. It takes a minute or two for each recording.</p>
+          <div className="row">
+            <button className="btn btn-lg" onClick={() => void nameVoices()}>
+              Name the voices
+            </button>
+          </div>
+        </section>
+      )}
+
       {showNext && (
         <div className="row home-next">
           <button className={`btn btn-lg${stopped ? "" : " btn-primary"}`} onClick={() => go(next ? screenForStep(next) : "timeline")}>
@@ -126,7 +157,7 @@ export function CaseHomeScreen() {
           )}
           <MoreOptions
             actions={[
-              { label: "Bring in more messages", onPress: () => go("import") },
+              { label: "Bring in more messages or recordings", onPress: () => go("import") },
               {
                 label: verify === "running" ? "Checking your files…" : "Confirm your files are untouched",
                 onPress: () => void runVerify(),
@@ -149,13 +180,13 @@ export function CaseHomeScreen() {
         </div>
       )}
 
-      {(o.message_count > 0 || o.document_count > 0) && (
+      {(o.message_count > 0 || o.document_count > 0 || recs > 0) && (
         <section className="section stack" aria-labelledby="facts-title">
           <h2 id="facts-title" style={{ marginBottom: 0 }}>
             In this case
           </h2>
           <p className="meta">
-            {plural(o.message_count, "message")} with {plural(o.handle_count, "person", "people")} and {docs},{" "}
+            {plural(o.message_count, "message")} with {plural(o.handle_count, "person", "people")}, {recs > 0 ? `${plural(recs, "recording")} ` : ""}and {docs},{" "}
             {formatRange(o.first_utc, o.last_utc, tz)}.
           </p>
           <dl className="stats">
@@ -167,6 +198,12 @@ export function CaseHomeScreen() {
               <dt>{o.document_count === 1 ? "document" : "documents"}</dt>
               <dd className={o.document_count === 0 ? "stat-empty" : undefined}>{o.document_count === 0 ? "None yet" : formatCount(o.document_count)}</dd>
             </div>
+            {recs > 0 && (
+              <div className="stat">
+                <dt>{recs === 1 ? "recording" : "recordings"}, {formatCount(o.recordings_listened ?? 0)} listened to</dt>
+                <dd>{formatCount(recs)}</dd>
+              </div>
+            )}
             <div className="stat">
               <dt>pictures and files</dt>
               <dd>{formatCount(o.attachment_count)}</dd>
@@ -202,7 +239,7 @@ export function CaseHomeScreen() {
           {o.records.map((r) => (
             <div key={r.id} className="source-row">
               <span className="promise-icon" aria-hidden="true">
-                {r.source_kind === "ImportedFiles" ? <DocIcon /> : <PhoneIcon />}
+                {r.source_kind === "ImportedFiles" ? <DocIcon /> : r.source_kind === "RecordingFiles" ? <MicIcon /> : <PhoneIcon />}
               </span>
               <span>
                 <span className="promise-title">{sourceWords(r.source_kind)}</span>
@@ -224,5 +261,8 @@ function sourceWords(k: CaseHome["overview"]["records"][number]["source_kind"]):
   if (k === "RawMessagesDb") return "A messages file you chose";
   if (k === "ImportedFiles") return "Documents you added";
   if (k === "WhatsAppChatExport") return "WhatsApp chat export (weaker: it can be edited)";
+  if (k === "RecordingFiles") return "Recordings you added";
+  // A kind this version does not know yet is named plainly, never a crash.
+  if (typeof k !== "object" || !("IosBackup" in k)) return "Something you brought in";
   return k.IosBackup.encrypted ? "iPhone backup (encrypted)" : "iPhone backup";
 }

@@ -64,7 +64,7 @@ fn messages(core: &Core) -> Vec<vault_core::Message> {
         .into_iter()
         .filter_map(|i| match i {
             UiTimelineItem::Message(m) => Some(m),
-            UiTimelineItem::Document(_) => None,
+            UiTimelineItem::Document(_) | UiTimelineItem::Recording(_) => None,
         })
         .collect()
 }

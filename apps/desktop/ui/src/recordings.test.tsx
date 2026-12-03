@@ -1,0 +1,490 @@
+/**
+ * Recorded conversations, UI side (docs/RECORDINGS.md section 10, UI list). No DOM here: the
+ * screens are rendered to markup, the player runs against a fake audio element, and the mock
+ * backend stands in for the vault.
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { api, setBackend } from "./api.ts";
+import { createMockBackend } from "./mock/backend.ts";
+import { AppContext } from "./context.ts";
+import type { AnswerSource, PlaybackInfo, RecordingSummary, SourceRecordings, SpeakerCard, TurnView, VoiceView } from "./ipc-types.ts";
+import { RecordingPlayerCore, type AudioLike } from "./lib/player.ts";
+import {
+  CONSENT_NOTE,
+  LABELS_DONE_LINE,
+  NO_VOICE_MEMOS,
+  addDoneWords,
+  choiceInput,
+  listenBefore,
+  parseTurnId,
+  recordingsInDates,
+  suggestionYes,
+  timeSourceLine,
+  turnId,
+  voicesShown,
+} from "./lib/recordings.ts";
+import { RecordingsCardView, VoiceMemosChecklist, defaultMemoKeys } from "./components/RecordingsCard.tsx";
+import { SpeakerCardView } from "./components/SpeakerCard.tsx";
+import { ExhibitRecordings, EXHIBIT_MACHINE_LINE } from "./components/ExhibitRecordings.tsx";
+import { SourceItem, sourceWho } from "./screens/Ask.tsx";
+import { FIRST_HEADLINE, FirstLaunch, VOICE_MEMOS_LINE } from "./screens/FirstLaunch.tsx";
+import { bringInLabel } from "./screens/BringInMessages.tsx";
+import { turnAt, turnWho } from "./screens/Recording.tsx";
+import { chipWords } from "./screens/MorningReview.tsx";
+import { parseRecordingFocus } from "./state/recordingNav.ts";
+
+const TZ = "America/New_York";
+const SAMPLE = "/Users/example/Evidence Vault/Example custody case";
+
+function rec(over: Partial<RecordingSummary> = {}): RecordingSummary {
+  return {
+    id: "rec-kitchen",
+    title: "Kitchen talk",
+    origin: "VoiceMemos",
+    recorded_utc: "2025-03-14T22:02:00Z",
+    time_source: "VoiceMemos",
+    time_note: null,
+    time_set_by_user: false,
+    as_read_utc: "2025-03-14T22:02:00Z",
+    needs_time_check: false,
+    time_confirmed: false,
+    time_source_words: "Time from Voice Memos",
+    duration_ms: 42 * 60_000,
+    size_bytes: 40 * 1024 * 1024,
+    sha256: "a".repeat(64),
+    file_name: "Kitchen talk.m4a",
+    recently_deleted: false,
+    state: "NeedsNames",
+    ...over,
+  };
+}
+
+function voice(over: Partial<VoiceView> = {}): VoiceView {
+  return {
+    voice: 1,
+    label: "Voice 1",
+    speech_ms: 18 * 60_000,
+    clips: [{ start_ms: 1_000, end_ms: 9_000 }],
+    decision: null,
+    suggestion: null,
+    ...over,
+  };
+}
+
+function card(voices: VoiceView[], over: Partial<SpeakerCard> = {}): SpeakerCard {
+  return {
+    recording: rec(),
+    voices,
+    people: [{ handle_key: "+15555550142", name: "Alex Example", messages: 900 }],
+    all_decided: voices.every((v) => v.decision !== null),
+    separated: true,
+    ...over,
+  };
+}
+
+const render = (el: React.ReactElement) => renderToStaticMarkup(el);
+
+// ---------------------------------------------------------------------------
+// Step 1
+// ---------------------------------------------------------------------------
+
+const FOUND: SourceRecordings = {
+  found: [
+    { key: "m1", title: "Phone call on speaker", recorded_utc: "2025-03-20T15:00:00Z", duration_ms: 18 * 60_000, size_bytes: 1, recently_deleted: false, already_in_case: false },
+    { key: "m2", title: "Kitchen talk", recorded_utc: "2025-03-14T22:02:00Z", duration_ms: 42 * 60_000, size_bytes: 1, recently_deleted: false, already_in_case: false },
+    { key: "m3", title: "Pickup talk", recorded_utc: "2025-03-08T22:41:00Z", duration_ms: 6 * 60_000, size_bytes: 1, recently_deleted: false, already_in_case: true },
+  ],
+  listed_not_in_backup: 1,
+  empty_note: null,
+};
+
+describe("step 1: the Recordings card", () => {
+  const noop = () => undefined;
+
+  it("files only: the card offers files and a folder, with the consent note under both ways", () => {
+    const html = render(createElement(RecordingsCardView, { onAddFiles: noop, onAddFolder: noop }));
+    expect(html).toContain("Recordings of conversations");
+    expect(html).toContain("Add recording files");
+    expect(html).toContain("Choose a folder");
+    expect(html).toContain(CONSENT_NOTE);
+    // Never blocking: the card holds no checkbox and no disabled button.
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain("disabled");
+  });
+
+  it("backup with recordings: all are ticked except one already in the case", () => {
+    const keys = defaultMemoKeys(FOUND);
+    expect(keys).toEqual(["m1", "m2"]);
+    const html = render(createElement(VoiceMemosChecklist, { found: FOUND, chosen: keys, tz: TZ, onToggle: noop, onToggleAll: noop, onAddFiles: noop }));
+    expect(html).toContain("Voice Memos in this backup: 3 recordings");
+    expect(html).toContain("Phone call on speaker");
+    expect(html).toContain("42 min");
+    expect(html).toContain("Already in your case");
+    expect((html.match(/checked=""/g) ?? []).length).toBe(3); // two memos + "Select all"
+    expect(html).toContain("1 recording is listed on the phone, but its sound is not in this backup.");
+    expect(html).toContain(CONSENT_NOTE);
+  });
+
+  it("backup without recordings: the three lines and the how-to fold", () => {
+    const none: SourceRecordings = { found: [], listed_not_in_backup: 0, empty_note: NO_VOICE_MEMOS.what };
+    const html = render(createElement(VoiceMemosChecklist, { found: none, chosen: [], tz: TZ, onToggle: noop, onToggleAll: noop, onAddFiles: noop }));
+    expect(html).toContain(NO_VOICE_MEMOS.what);
+    expect(html).toContain(NO_VOICE_MEMOS.safe);
+    expect(html).toContain("Add recording files");
+    expect(html).toContain("How to get them from your iPhone");
+    expect(html).toContain(CONSENT_NOTE);
+  });
+
+  it("the start button counts conversations and recordings, and allows recordings alone", () => {
+    expect(bringInLabel(0, 0, 0)).toBe("Choose at least one conversation or recording");
+    expect(bringInLabel(0, 0, 2)).toBe("Bring in 2 recordings");
+    expect(bringInLabel(3, 1200, 2)).toBe("Bring in 3 conversations (1,200 messages) and 2 recordings");
+  });
+
+  it("the add card's after state asks for a time check", () => {
+    const w = addDoneWords({ job: "j", added: [rec(), rec({ id: "rec-2" })], already_present: 1, skipped: [], needs_time_check: 2, error: null });
+    expect(w.changes[0]).toBe("2 recordings added (1 was already in your case).");
+    expect(w.timeCheck).toContain("check the time");
+  });
+
+  it("listening again warns that her choices are cleared", () => {
+    const b = listenBefore([rec({ state: "Named" }), rec({ state: "NotListened" })]);
+    expect(b.willDo[0]).toContain("tell the voices apart");
+    expect(b.extra).toBe("Listening again to 1 recording clears your choices of who is speaking in it. You will be asked again.");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Who is speaking?
+// ---------------------------------------------------------------------------
+
+describe("Who is speaking?", () => {
+  const suggested = voice({ suggestion: { choice: "Me", words: "Looks like you. Right?" } });
+
+  it("Yes reads 'Play to check' until that voice's clip has played", () => {
+    expect(suggestionYes(suggested, new Set())).toEqual({ label: "Play to check", confirms: false });
+    expect(suggestionYes(suggested, new Set([2]))).toEqual({ label: "Play to check", confirms: false });
+    expect(suggestionYes(suggested, new Set([1]))).toEqual({ label: "Yes, that's you", confirms: true });
+    const alex = voice({ voice: 2, suggestion: { choice: { Person: { handle_key: "+15555550142", name: "Alex Example" } }, words: "Looks like Alex Example. Right?" } });
+    expect(suggestionYes(alex, new Set([2])).label).toBe("Yes, that's Alex Example");
+  });
+
+  it("the card shows 'Play to check' with the reason, then the one-tap Yes once heard", () => {
+    const c = card([suggested, voice({ voice: 2, label: "Voice 2" })]);
+    const before = render(createElement(SpeakerCardView, { card: c, tz: TZ, player: null, onCard: () => undefined }));
+    expect(before).toContain("Who is speaking in Kitchen talk (March 14, 2025, 42 min)?");
+    expect(before).toContain("The computer heard 2 voices.");
+    expect(before).toContain("Looks like you. Right?");
+    expect(before).toContain("Play to check");
+    expect(before).toContain("Listen first, then say yes.");
+    expect(before).not.toContain("Yes, that&#x27;s you");
+    // The plain choices stay available for the other voice without playing anything.
+    expect(before).toMatch(/>Me<\/button>/);
+    expect(before).toContain("Alex Example");
+    expect(before).toContain("Someone else");
+    expect(before).toContain("Not sure");
+
+    const after = render(createElement(SpeakerCardView, { card: c, tz: TZ, player: null, onCard: () => undefined, initialHeard: [1] }));
+    expect(after).toContain("Yes, that&#x27;s you");
+    expect(after).not.toContain("Listen first, then say yes.");
+  });
+
+  it("No shows the four choices; a decided voice offers Change; Undo puts back what it had", () => {
+    // After No the suggestion row is gone and the four choices show (rendered without it).
+    const plain = render(createElement(SpeakerCardView, { card: card([voice()]), tz: TZ, player: null, onCard: () => undefined }));
+    expect(plain).toContain('aria-label="Who is Voice 1?"');
+    const decided = render(
+      createElement(SpeakerCardView, { card: card([voice({ decision: "Me", label: "You" })]), tz: TZ, player: null, onCard: () => undefined }),
+    );
+    expect(decided).toContain("Change");
+    // Undo sends what the voice had before, or nothing at all.
+    expect(choiceInput({ Person: { handle_key: "+15555550142", name: "Alex Example" } })).toEqual({ Person: { handle_key: "+15555550142" } });
+  });
+
+  it("every voice decided: the done line", () => {
+    const html = render(
+      createElement(SpeakerCardView, {
+        card: card([voice({ decision: "Me" }), voice({ voice: 2, decision: { Person: { handle_key: "+15555550142", name: "Alex Example" } } })]),
+        tz: TZ,
+        player: null,
+        onCard: () => undefined,
+      }),
+    );
+    expect(html).toContain(LABELS_DONE_LINE);
+  });
+
+  it("more than 4 voices: the 4 who speak most, then 'Show 3 more voices'", () => {
+    const vs = [1, 2, 3, 4, 5, 6, 7].map((n) => voice({ voice: n, speech_ms: (8 - n) * 1000 }));
+    const { shown, hidden } = voicesShown(vs, false);
+    expect(shown.map((v) => v.voice)).toEqual([1, 2, 3, 4]);
+    expect(hidden).toBe(3);
+    const html = render(createElement(SpeakerCardView, { card: card(vs), tz: TZ, player: null, onCard: () => undefined }));
+    expect(html).toContain("Show 3 more voices");
+  });
+
+  it("decide and undo through the backend", async () => {
+    setBackend(createMockBackend({ timeScale: 0.01 }));
+    await api.acknowledgeDisclaimer();
+    await api.vaultOpen(SAMPLE, "example passphrase");
+    const pending = await api.speakersPending();
+    const first = pending[0];
+    expect(first?.recording.title).toBe("Phone call about the dentist");
+    const v = first?.voices[0];
+    expect(v?.suggestion?.words).toBe("Looks like you. Right?");
+    const id = first?.recording.id ?? "";
+    const after = await api.speakerDecide(id, v?.voice ?? 1, "Me", true);
+    expect(after.voices.find((x) => x.voice === v?.voice)?.decision).toBe("Me");
+    const undone = await api.speakerDecide(id, v?.voice ?? 1, null, false);
+    expect(undone.voices.find((x) => x.voice === v?.voice)?.decision).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The player (fake audio element)
+// ---------------------------------------------------------------------------
+
+class FakeAudio implements AudioLike {
+  src = "";
+  currentTime = 0;
+  paused = true;
+  failNext = false;
+  private on = new Map<string, Set<() => void>>();
+  addEventListener(t: string, cb: () => void) {
+    if (!this.on.has(t)) this.on.set(t, new Set());
+    this.on.get(t)?.add(cb);
+  }
+  removeEventListener(t: string, cb: () => void) {
+    this.on.get(t)?.delete(cb);
+  }
+  fire(t: string) {
+    for (const cb of this.on.get(t) ?? []) cb();
+  }
+  async play() {
+    if (this.failNext) {
+      this.failNext = false;
+      this.fire("error");
+      throw new Error("NotSupportedError");
+    }
+    this.paused = false;
+    this.fire("play");
+  }
+  pause() {
+    if (this.paused) return;
+    this.paused = true;
+    this.fire("pause");
+  }
+  /** Moves the clock and tells the player. */
+  tick(seconds: number) {
+    this.currentTime = seconds;
+    this.fire("timeupdate");
+  }
+}
+
+function deps(modes: PlaybackInfo[], log: Array<[string, unknown]>) {
+  let n = 0;
+  return {
+    playback: async (_id: string, force: boolean) => {
+      log.push(["playback", force]);
+      const m = force ? modes.find((x) => x.mode === "Windows") : modes[Math.min(n++, modes.length - 1)];
+      if (!m) throw new Error("no mode");
+      return m;
+    },
+    audio: async (_id: string, w: number) => {
+      log.push(["audio", w]);
+      return new ArrayBuffer(8);
+    },
+    makeUrl: () => `blob:${log.length}`,
+    revokeUrl: (u: string) => log.push(["revoke", u]),
+  };
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const WINDOWS: PlaybackInfo = { mode: "Windows", mime: "audio/wav", duration_ms: 42 * 60_000, window_ms: 300_000 };
+const ORIGINAL: PlaybackInfo = { mode: "Original", mime: "audio/mp4", duration_ms: 42 * 60_000, window_ms: 0 };
+
+describe("the player", () => {
+  it("seeks to a turn inside the right 5-minute window", async () => {
+    const el = new FakeAudio();
+    const log: Array<[string, unknown]> = [];
+    const p = new RecordingPlayerCore("rec-kitchen", el, deps([WINDOWS], log));
+    await p.seek(12 * 60_000 + 4_000, true); // 12:04
+    expect(log).toContainEqual(["audio", 2]);
+    expect(el.currentTime).toBeCloseTo(124, 3); // 12:04 - 10:00
+    expect(p.snapshot().positionMs).toBe(724_000);
+    expect(el.paused).toBe(false);
+  });
+
+  it("stops a clip at its end and counts it as heard after 3 s", async () => {
+    const el = new FakeAudio();
+    const p = new RecordingPlayerCore("rec-kitchen", el, deps([WINDOWS], []));
+    const heard: string[] = [];
+    p.onHeard = (t) => heard.push(t);
+    await p.playClip("2", 61_000, 69_000);
+    el.tick(62); // 1 s in
+    expect(heard).toEqual([]);
+    el.tick(64.2); // 3.2 s in
+    expect(heard).toEqual(["2"]);
+    el.tick(69.1); // past the end
+    expect(el.paused).toBe(true);
+    expect(p.snapshot().positionMs).toBe(69_000);
+    expect(p.snapshot().clip).toBeNull();
+    expect(heard).toEqual(["2"]);
+  });
+
+  it("falls back from Original to Windows at the same second", async () => {
+    const el = new FakeAudio();
+    const log: Array<[string, unknown]> = [];
+    const p = new RecordingPlayerCore("rec-kitchen", el, deps([ORIGINAL, WINDOWS], log));
+    el.failNext = true;
+    await p.seek(400_000, true);
+    for (let i = 0; i < 5; i += 1) await flush();
+    expect(log).toContainEqual(["playback", true]);
+    expect(log).toContainEqual(["audio", 1]); // 400 s is in window 1
+    expect(p.mode).toBe("Windows");
+    expect(el.currentTime).toBeCloseTo(100, 3);
+    expect(p.snapshot().error).toBeNull();
+  });
+
+  it("lets the Blob URL go when the page closes", async () => {
+    const el = new FakeAudio();
+    const log: Array<[string, unknown]> = [];
+    const p = new RecordingPlayerCore("rec-kitchen", el, deps([WINDOWS], log));
+    await p.seek(0, false);
+    p.dispose();
+    expect(log.some(([k]) => k === "revoke")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Turns, times, Ask
+// ---------------------------------------------------------------------------
+
+describe("turns and times", () => {
+  const turns: TurnView[] = [
+    { voice: 1, label: "You", confirmed: true, start_ms: 0, end_ms: 5_000, text: "Can you get Sam?" },
+    { voice: 2, label: "Voice 2", confirmed: false, start_ms: 5_000, end_ms: 9_000, text: "Thursday doesn't work." },
+  ];
+
+  it("a turn id names a time range and finds the turn that overlaps it most", () => {
+    const id = turnId("rec-kitchen", 5_200, 8_800);
+    expect(parseTurnId(id)).toEqual({ recordingId: "rec-kitchen", startMs: 5_200, endMs: 8_800 });
+    expect(parseRecordingFocus(id)).toEqual({ id: "rec-kitchen", ms: 5_200, endMs: 8_800 });
+    expect(turnAt(turns, 5_200, 8_800)?.voice).toBe(2);
+    // Listened to again and nothing overlaps: the page plays from the same second instead.
+    expect(turnAt(turns, 60_000, 61_000)).toBeNull();
+  });
+
+  it("an unconfirmed voice says so, once", () => {
+    expect(turnWho(turns[1] as TurnView)).toBe("Voice 2 (not confirmed)");
+    expect(turnWho({ ...(turns[1] as TurnView), label: "Voice 2 (not confirmed)" })).toBe("Voice 2 (not confirmed)");
+    expect(turnWho(turns[0] as TurnView)).toBe("You");
+  });
+
+  it("a time from the file's date asks to be checked", () => {
+    const line = timeSourceLine(rec({ time_source: "FileDate", time_source_words: "Time from the file's date on this computer", needs_time_check: true }), TZ);
+    expect(line.check).toBe(true);
+    expect(line.text).toContain("check it");
+  });
+});
+
+describe("Ask: recording sources", () => {
+  const src: AnswerSource = {
+    label: "S6",
+    item_id: "rec-kitchen@724000-731000",
+    kind: "recording",
+    when_utc: "2025-03-14T22:14:04Z",
+    who: "Voice 2",
+    excerpt: "I never agreed to that.",
+    recording_id: "rec-kitchen",
+    offset_ms: 724_000,
+    speaker_confirmed: false,
+  };
+
+  it("shows the recorded-conversation place, 'not confirmed', the machine line and Play from", () => {
+    const html = render(createElement(SourceItem, { s: src, tz: TZ, id: "x", picked: false, onOpen: () => undefined }));
+    expect(html).toContain("Recorded conversation, 12:04");
+    expect(html).toContain("Voice 2 (not confirmed)");
+    expect(html).toContain("From a machine transcript of a recording.");
+    expect(html).toContain("Play from 12:04");
+    expect(html).not.toContain("Open in timeline");
+  });
+
+  it("a confirmed speaker keeps their name; a message source is unchanged", () => {
+    expect(sourceWho({ ...src, who: "Alex Example", speaker_confirmed: true })).toBe("Alex Example");
+    const msg: AnswerSource = { label: "S1", item_id: "m1", kind: "message", when_utc: null, who: "Alex Example", excerpt: "x" };
+    const html = render(createElement(SourceItem, { s: msg, tz: TZ, id: "y", picked: false, onOpen: () => undefined }));
+    expect(html).toContain("Open in timeline");
+    expect(html).not.toContain("machine transcript");
+  });
+
+  it("the review's chips say the same", () => {
+    expect(chipWords(src, TZ)).toBe("[S6] Recorded conversation, 12:04");
+  });
+
+  it("the sample case lists its recordings", async () => {
+    setBackend(createMockBackend({ timeScale: 0.01, params: "assistant=ready" }));
+    await api.acknowledgeDisclaimer();
+    await api.vaultOpen(SAMPLE, "example passphrase");
+    const recs = await api.recordingsList();
+    expect(recs.map((r) => r.title)).toContain("Soccer pickup");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Make an exhibit
+// ---------------------------------------------------------------------------
+
+describe("exhibit: the Recordings list", () => {
+  const recs = [
+    rec({ id: "rec-a", title: "Kitchen talk", recorded_utc: "2025-03-14T22:02:00Z" }),
+    rec({ id: "rec-b", title: "Voicemail", recorded_utc: "2025-05-01T12:00:00Z", needs_time_check: true, time_source: "FileDate" }),
+    rec({ id: "rec-c", title: "No time", recorded_utc: null }),
+  ];
+  const props = { recs, onToggle: () => undefined, onAudio: () => undefined, tz: TZ, onChanged: () => undefined };
+
+  it("starts with the recordings inside the chosen dates (all when there are no dates)", () => {
+    expect(recordingsInDates(recs, null, null)).toEqual(["rec-a", "rec-b", "rec-c"]);
+    expect(recordingsInDates(recs, "2025-03-01T05:00:00Z", "2025-03-31T03:59:59Z")).toEqual(["rec-a"]);
+  });
+
+  it("audio on by default with its size, the machine-made line, and the consent note under the list", () => {
+    const html = render(createElement(ExhibitRecordings, { ...props, chosen: ["rec-a"], includeAudio: true }));
+    expect(html).toContain("Include the audio files");
+    expect(html).toMatch(/Include the audio files[\s\S]*about 40 MB/);
+    expect(html).toContain("transcript and speaker labels are made by the computer");
+    expect(html).toContain(CONSENT_NOTE);
+    expect(html.indexOf(CONSENT_NOTE)).toBeGreaterThan(html.indexOf("Voicemail"));
+    expect(html).toContain("Time not checked.");
+  });
+
+  it("no consent note when no recording is chosen", () => {
+    const html = render(createElement(ExhibitRecordings, { ...props, chosen: [], includeAudio: true }));
+    expect(html).not.toContain(CONSENT_NOTE);
+    expect(html).toContain("(0 chosen)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The first window
+// ---------------------------------------------------------------------------
+
+describe("first window", () => {
+  const ctx = { dispatch: () => {} } as unknown as Parameters<typeof AppContext.Provider>[0]["value"];
+  const html = render(createElement(AppContext.Provider, { value: ctx }, createElement(FirstLaunch)));
+
+  it("says the app takes recordings, and keeps the button pinned", () => {
+    expect(FIRST_HEADLINE).toBe("Your messages, recordings and documents, ready for your lawyer");
+    expect(html).toContain(FIRST_HEADLINE);
+    expect(html).toContain(VOICE_MEMOS_LINE);
+    expect(html).toContain("voice-note and recording listening");
+    expect(html.indexOf("I understand")).toBeGreaterThan(html.indexOf('class="welcome-actions"'));
+  });
+});
+
+beforeAll(() => {
+  // Plain words only (RECORDINGS.md section 7, item 10).
+  for (const w of [CONSENT_NOTE, LABELS_DONE_LINE, EXHIBIT_MACHINE_LINE, VOICE_MEMOS_LINE]) {
+    expect(w).not.toMatch(/diariz|embedding|cluster|\bmodel\b/i);
+  }
+});

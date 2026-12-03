@@ -296,6 +296,37 @@
   for msg in day.messages { message(msg) }
 }
 
+// ------------------------------------------------------------------ Recorded conversations
+
+#if d.recordings.len() > 0 {
+  pagebreak()
+  section("Recorded conversations")
+  for r in d.recordings {
+    block(above: 1em, below: 0.4em, sticky: true, width: 100%, fill: luma(236), inset: (x: 7pt, y: 5pt), {
+      text(10.5pt, weight: "bold", r.reference + "  " + r.title)
+    })
+    block(above: 0.3em, below: 0.3em, text(9pt, r.time))
+    for line in r.details { small(line); linebreak() }
+    mono(r.sha256, size: 7.6pt)
+    block(above: 0.6em, below: 0.2em, text(8.5pt, weight: "bold", r.heading))
+    block(above: 0.2em, below: 0.4em, text(7.5pt, fill: muted, style: "italic", r.notice))
+    for k in r.speaker_key {
+      block(above: 0.15em, below: 0.15em, text(8.5pt, k))
+    }
+    if r.stale_line != none {
+      block(above: 0.3em, below: 0.3em, text(8.5pt, style: "italic", r.stale_line))
+    }
+    for l in r.lines {
+      block(above: 0.25em, below: 0.25em, breakable: true, {
+        mono(l.at, size: 7.4pt)
+        h(5pt)
+        if l.who != "" { text(9pt, weight: "bold", l.who + ":"); h(3pt) }
+        text(9pt, l.text)
+      })
+    }
+  }
+}
+
 // ------------------------------------------------------------------ Appendices
 
 #if d.attachment_index.len() > 0 {

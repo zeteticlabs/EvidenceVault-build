@@ -16,6 +16,11 @@ import { JobCard } from "../components/JobCard.tsx";
 import { cancelJob, clearJob, trackJob, useJob } from "../state/jobs.ts";
 import { gb } from "./Ask.tsx";
 
+/** Decimal megabytes, as download sites show them: 35590953 → "36 MB". */
+export function mb(bytes: number): string {
+  return `${Math.round(bytes / 1e6)} MB`;
+}
+
 /** One line for where things stand. */
 export function transcribeSummary(st: TranscribeStatus): string {
   if (!st.model_present) return "Off. Voice notes stay as recordings until you turn this on.";
@@ -102,8 +107,8 @@ export function TranscribeSection() {
     <section className="section stack-sm" aria-labelledby="transcribe-h">
       <h2 id="transcribe-h">Transcribe voice notes</h2>
       <p className="meta">
-        Turns voice notes into text on this computer, so you can search them, read them in the timeline and add them to an exhibit. Each
-        transcript is marked as made by a machine.
+        Turns voice notes and recordings into text on this computer, so you can search them, read them in the timeline and add them to an
+        exhibit, and tells the voices apart in recordings. Each transcript is marked as made by a machine.
       </p>
       {st === null ? (
         <p className="meta">{error ? error.message : "Checking…"}</p>
@@ -126,7 +131,7 @@ export function TranscribeSection() {
               level={2}
               before={{
                 willDo: [
-                  `Download the speech files (${gb(st.download_bytes)}, once)`,
+                  `Download the speech files (${gb(st.download_bytes)}, once)${st.speakers_download_bytes ? `, with the files that tell voices apart (${mb(st.speakers_download_bytes)})` : ""}`,
                   st.voice_notes_total > 0
                     ? `Then you can listen to the ${plural(st.voice_notes_total, "voice note")} in this case now, or tonight`
                     : "Then voice notes you bring in later can be turned into text",
@@ -245,6 +250,12 @@ export function TranscribeSection() {
             <p className="meta">
               {st.model_name}, {gb(st.download_bytes)}. {st.attribution}
             </p>
+            {st.speakers_attribution && (
+              <p className="meta">
+                The files that tell voices apart in recordings{st.speakers_download_bytes ? `, ${mb(st.speakers_download_bytes)}` : ""}
+                {st.speakers_present === false ? " (not on this computer yet)" : ""}. {st.speakers_attribution}
+              </p>
+            )}
           </Details>
         </>
       )}

@@ -18,6 +18,10 @@ import type {
   JobStarted,
   OvernightDone,
   OvernightProgress,
+  RecordingsAddDone,
+  RecordingsAddProgress,
+  RecordingsListenDone,
+  RecordingsListenProgress,
   SpeedTestDone,
   SpeedTestProgress,
   TranscribeDownloadDone,
@@ -25,15 +29,18 @@ import type {
 } from "../ipc-types.ts";
 
 /** The kinds of job, one of each at a time. */
-export type JobKind = "import" | "documents" | "export" | "overnight" | "speedTest" | "speechDownload";
+export type JobKind = "import" | "documents" | "export" | "overnight" | "speedTest" | "speechDownload" | "recordingsAdd" | "recordingsListen";
 
 interface KindTypes {
-  import: { progress: ImportProgress; done: ImportDone; info: { label: string } };
+  import: { progress: ImportProgress; done: ImportDone; info: { label: string; /** Voice Memos chosen (RECORDINGS.md 1.2). */ memos?: number } };
   documents: { progress: DocsProgress; done: DocsDone; info: { paths: string[] } };
   export: { progress: ExportProgress; done: ExportDone; info: { label: string } };
   overnight: { progress: OvernightProgress; done: OvernightDone; info: { fresh: boolean } };
   speedTest: { progress: SpeedTestProgress; done: SpeedTestDone; info: Record<string, never> };
   speechDownload: { progress: TranscribeDownloadProgress; done: TranscribeDownloadDone; info: { total_bytes: number } };
+  recordingsAdd: { progress: RecordingsAddProgress; done: RecordingsAddDone; info: { count: number } };
+  /** `lengths`: title → length, for "Listening to recording 3 of 6 (Kitchen talk, 42 min)". */
+  recordingsListen: { progress: RecordingsListenProgress; done: RecordingsListenDone; info: { lengths: Record<string, number | null> } };
 }
 
 /** One job as the app follows it. */
@@ -58,6 +65,8 @@ const EVENTS: { [K in JobKind]: { progress: EventName; done: EventName } } = {
   overnight: { progress: "overnight-progress", done: "overnight-done" },
   speedTest: { progress: "speed-test-progress", done: "speed-test-done" },
   speechDownload: { progress: "transcribe-download-progress", done: "transcribe-download-done" },
+  recordingsAdd: { progress: "recordings-add-progress", done: "recordings-add-done" },
+  recordingsListen: { progress: "recordings-listen-progress", done: "recordings-listen-done" },
 };
 
 /** Words for a running job, for the sidebar and the lock hint. */
@@ -68,6 +77,8 @@ export const RUNNING_WORDS: { [K in JobKind]: string } = {
   overnight: "The overnight review",
   speedTest: "Checking this computer's speed",
   speechDownload: "Downloading the speech files",
+  recordingsAdd: "Copying recordings",
+  recordingsListen: "Listening to recordings",
 };
 
 /**
@@ -82,7 +93,16 @@ export function lockHint(kinds: readonly JobKind[]): string {
   return parts.join(" ");
 }
 
-const EMPTY: Snapshot = { import: null, documents: null, export: null, overnight: null, speedTest: null, speechDownload: null };
+const EMPTY: Snapshot = {
+  import: null,
+  documents: null,
+  export: null,
+  overnight: null,
+  speedTest: null,
+  speechDownload: null,
+  recordingsAdd: null,
+  recordingsListen: null,
+};
 let snapshot: Snapshot = EMPTY;
 let generation = 0;
 const stops: Partial<Record<JobKind, () => void>> = {};

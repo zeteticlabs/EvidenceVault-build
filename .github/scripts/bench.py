@@ -8,7 +8,7 @@ Two commands:
       curl, and checks every SHA-256. The pins are read from those files, so there is one
       source of truth.
 
-  python bench.py run <evidence-vault.exe> <transcribe_bench.exe> <models_dir> <voice.wav> <out.json>
+  python bench.py run <evidence-vault.exe> <transcribe_bench.exe> <models_dir> <voice.wav> <out.json> [recording-bench.json]
       1. Starts `evidence-vault.exe --assistant-worker <gguf>` exactly as the app does and sends
          the same request twice: the real system prompt (crates/case-assistant/src/prompt.rs)
          with about 2,000 tokens of fictional evidence lines, and a starter question. The first
@@ -20,7 +20,8 @@ Two commands:
          the worker's own choice (2 on the 2-vCPU runner, 4 on her 4-core/8-thread laptop).
       2. Runs `transcribe_bench.exe <parakeet_dir> <voice.wav>` (sherpa-onnx, 4 threads).
       3. Writes the numbers, the "her laptop" defaults (x1.5) and the typical-case estimate to
-         <out.json>, and a Markdown table to $GITHUB_STEP_SUMMARY when set.
+         <out.json>, and a Markdown table to $GITHUB_STEP_SUMMARY when set. With the two-voice
+         test's recording_bench output it adds s_per_separate_minute (docs/RECORDINGS.md 9).
 
 Everything in the prompt is fictional (Alex Example, Jordan Sample, Sam and Riley).
 """
@@ -43,6 +44,7 @@ PROMPT_RS = ROOT / "crates/case-assistant/src/prompt.rs"
 
 LLM_ID = "gemma4-e4b"
 SPEECH_DIR = "parakeet-v3-int8"
+SPEAKERS_DIR = "speakers-v1"
 HER_LAPTOP_FACTOR = 1.5
 TIMEOUT_S = 3600
 
@@ -52,6 +54,9 @@ TYPICAL = {
     "voice_notes": 40,
     "voice_note_avg_s": 45,
     "document_pages": 30,
+    # Recorded conversations (docs/RECORDINGS.md section 5.2): none in the typical case, so
+    # the estimate is unchanged; the formula below matches the app's.
+    "recording_minutes": 0,
 }
 
 
@@ -63,16 +68,33 @@ def llm_pin():
     return {"file_name": get("file_name"), "url": get("url"), "sha256": get("sha256"), "size": size}
 
 
-def speech_pins():
-    text = SPEECH_CATALOG.read_text(encoding="utf-8")
+def catalog_pins(text):
     pat = re.compile(
         r'file_name: "([^"]+)",\s*url: "([^"]+)",\s*size: ([\d_]+),\s*sha256: "([0-9a-f]{64})"'
     )
-    pins = [
+    return [
         {"file_name": m[0], "url": m[1], "size": int(m[2].replace("_", "")), "sha256": m[3]}
         for m in pat.findall(text)
     ]
+
+
+def catalog_parts():
+    """The catalog split at SPEAKER_MODELS: (Parakeet's part, the speaker files' part)."""
+    text = SPEECH_CATALOG.read_text(encoding="utf-8")
+    head, sep, tail = text.partition("pub const SPEAKER_MODELS")
+    assert sep, "SPEAKER_MODELS not found in the speech catalog"
+    return head, tail.partition("pub const CATALOG")[0]
+
+
+def speech_pins():
+    pins = catalog_pins(catalog_parts()[0])
     assert len(pins) == 4, f"expected 4 Parakeet files, found {len(pins)}"
+    return pins
+
+
+def speaker_pins():
+    pins = catalog_pins(catalog_parts()[1])
+    assert len(pins) == 3, f"expected 3 speaker files, found {len(pins)}"
     return pins
 
 
@@ -106,6 +128,8 @@ def fetch(models_dir):
     fetch_one(llm, models / llm["file_name"])
     for pin in speech_pins():
         fetch_one(pin, models / SPEECH_DIR / pin["file_name"])
+    for pin in speaker_pins():
+        fetch_one(pin, models / SPEAKERS_DIR / pin["file_name"])
 
 
 def system_prompt_template():
@@ -212,8 +236,14 @@ def estimate(unit):
     )
     # Stage 2: document pictures.
     docs_s = t["document_pages"] * page
-    # Stage 3: voice notes (+ one model load).
-    voice_s = unit["speech_load_s"] + t["voice_notes"] * t["voice_note_avg_s"] / 60 * audio_min
+    # Stage 3: voice notes and recordings (+ one model load); recordings are also told apart.
+    voice_minutes = t["voice_notes"] * t["voice_note_avg_s"] / 60
+    separate_min = unit.get("s_per_separate_minute") or 0.0
+    voice_s = (
+        unit["speech_load_s"]
+        + (voice_minutes + t["recording_minutes"]) * audio_min
+        + t["recording_minutes"] * separate_min
+    )
     # Stage 4: eight starter questions, 350 answer tokens each. The worker keeps the shared
     # system prompt (1,150 tokens) in its cache, so only the first question reads it.
     starters_s = 1.15 * p1k + 8 * (2.05 * p1k + 350 * gen)
@@ -241,7 +271,7 @@ def estimate(unit):
     }
 
 
-def run(exe, tbench, models_dir, wav, out):
+def run(exe, tbench, models_dir, wav, out, recording_json=None):
     models = Path(models_dir)
     gguf = str(models / llm_pin()["file_name"])
     system = system_prompt_template().replace("{ITEMS}", evidence_lines())
@@ -292,6 +322,16 @@ def run(exe, tbench, models_dir, wav, out):
         "llm_load_s": round((ready_ms or 0) / 1000, 1),
         "speech_load_s": round(speech["load_ms"] / 1000, 1),
     }
+    # The two-voice test's separation time (recording_bench), per minute of audio.
+    recording = None
+    if recording_json:
+        lines = [
+            l for l in Path(recording_json).read_text(encoding="utf-8-sig").splitlines() if l.strip()
+        ]
+        recording = json.loads(lines[-1])
+        measured["s_per_separate_minute"] = round(
+            recording["separate_s"] / (recording["audio_s"] / 60), 2
+        )
     # x1.5 slows a 4-thread runner down to her 15 W laptop chip. A runner with fewer threads
     # than the 4 the app uses on her laptop is already slower than her laptop: x1.0.
     factor = HER_LAPTOP_FACTOR if (os.cpu_count() or 0) >= 4 else 1.0
@@ -320,6 +360,11 @@ def run(exe, tbench, models_dir, wav, out):
             },
         },
         "speech": speech,
+        "recording": (
+            {k: recording[k] for k in ("audio_s", "transcribe_s", "separate_s", "voices")}
+            if recording
+            else None
+        ),
         "per_unit_ci": measured,
         "per_unit_her_laptop": her,
         "her_laptop_factor": factor,
@@ -347,6 +392,15 @@ def run(exe, tbench, models_dir, wav, out):
             ("Voice note", f"{speech['audio_ms'] / 1000:.1f} s audio, RTF {speech['rtf']:.3f}"),
             (f"Her laptop defaults (x{factor}), typical case", f"{e['range_hours'][0]} to {e['range_hours'][1]} h"),
         ]
+        if recording:
+            rows.append(
+                (
+                    "Telling voices apart (two-voice test)",
+                    f"{recording['audio_s']:.1f} s audio in {recording['separate_s']:.1f} s; "
+                    f"s_per_separate_minute {measured['s_per_separate_minute']} CI, "
+                    f"{her['s_per_separate_minute']} her laptop",
+                )
+            )
         with open(summary, "a", encoding="utf-8") as f:
             f.write("## Overnight speed benchmark (CPU only)\n\n| | |\n|---|---|\n")
             for k, v in rows:
@@ -358,7 +412,7 @@ def run(exe, tbench, models_dir, wav, out):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "fetch":
         fetch(sys.argv[2])
-    elif len(sys.argv) == 7 and sys.argv[1] == "run":
+    elif len(sys.argv) in (7, 8) and sys.argv[1] == "run":
         run(*sys.argv[2:])
     else:
         print(__doc__)

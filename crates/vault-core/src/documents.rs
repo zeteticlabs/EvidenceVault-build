@@ -586,7 +586,7 @@ pub(crate) fn document_kind_labels(
     }
     let mut labels: Vec<&'static str> = kinds
         .iter()
-        .filter(|k| **k != ItemKind::Message)
+        .filter(|k| **k != ItemKind::Message && **k != ItemKind::Recording)
         .map(|k| k.label())
         .collect();
     labels.sort_unstable();

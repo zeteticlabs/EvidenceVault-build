@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { api, isApiError, runJob, setBackend, toApiError } from "./api.ts";
-import { createMockBackend } from "./mock/backend.ts";
+import { createMockBackend, itemId, itemTime } from "./mock/backend.ts";
 import type { DocsDone, ImportDone, TimelineQuery } from "./ipc-types.ts";
 
 const SAMPLE = "/Users/example/Evidence Vault/Example custody case";
@@ -40,20 +40,21 @@ describe("mock backend", () => {
 
   it("pages forward and backward with opaque cursors, documents without a date last", async () => {
     const first = await api.timeline(q());
-    expect(first.total).toBe(3000);
+    // 3,000 messages and documents plus the two sample recordings (RECORDINGS.md 7.2).
+    expect(first.total).toBe(3002);
     expect(first.items).toHaveLength(400);
     expect(first.prev_cursor).toBeNull();
     const second = await api.timeline(q({ cursor: first.next_cursor }));
     const back = await api.timeline(q({ cursor: second.prev_cursor, direction: "Backward" }));
-    expect(back.items.map((i) => ("Message" in i ? i.Message.guid : i.Document.id))).toEqual(
-      first.items.map((i) => ("Message" in i ? i.Message.guid : i.Document.id)),
+    expect(back.items.map(itemId)).toEqual(
+      first.items.map(itemId),
     );
     const last = await api.timeline(q({ direction: "Backward", limit: 10 }));
     expect(last.next_cursor).toBeNull();
     const tail = last.items[last.items.length - 1];
     expect(tail && "Document" in tail ? tail.Document.document_date_utc : "dated").toBeNull();
     // Everything is in time order.
-    const times = first.items.map((i) => ("Message" in i ? i.Message.sent_utc : i.Document.document_date_utc ?? "~"));
+    const times = first.items.map((i) => itemTime(i) ?? "~");
     expect([...times].sort()).toEqual(times);
   });
 
@@ -63,7 +64,7 @@ describe("mock backend", () => {
     const hits = await api.timeline(q({ text: "pickup" }));
     expect(hits.total).toBeGreaterThan(0);
     for (const i of hits.items) {
-      const t = "Message" in i ? (i.Message.text ?? "") : `${i.Document.title} ${i.Document.text ?? ""}`;
+      const t = "Message" in i ? (i.Message.text ?? "") : "Recording" in i ? i.Recording.title : `${i.Document.title} ${i.Document.text ?? ""}`;
       expect(t.toLowerCase()).toContain("pickup");
     }
     const jordan = await api.timeline(q({ handle_keys: ["+15555550108"], limit: 1000 }));
@@ -77,7 +78,7 @@ describe("mock backend", () => {
   it("adds and removes tags and notes on messages and documents", async () => {
     const page = await api.timeline(q({ limit: 5 }));
     const first = page.items[0];
-    const guid = first && "Message" in first ? first.Message.guid : (first?.Document.id ?? "");
+    const guid = first ? itemId(first) : "";
     expect(await api.tagAdd(guid, "Missed Exchange")).toBe(true);
     expect(await api.tagAdd(guid, "Missed Exchange")).toBe(false);
     expect(await api.tagsFor(guid)).toContain("Missed Exchange");

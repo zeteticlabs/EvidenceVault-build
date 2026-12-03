@@ -1,6 +1,7 @@
 //! Decoding tests on tiny fictional clips (macOS `say`, then afconvert / ffmpeg / lame), and
 //! real-model tests that run only with `PARAKEET_MODEL_DIR` set (`cargo test -- --ignored`).
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -24,7 +25,74 @@ const CLIPS: &[(&str, &str, f32)] = &[
     ("es-stereo.ogg", ES, 4.34), // stereo Opus
     ("short-pcm.caf", SHORT, 1.33),
     ("short.wav", SHORT, 1.33),
+    ("short.flac", SHORT, 1.33),
+    ("short.aiff", SHORT, 1.33),
+    ("short-vorbis.ogg", SHORT, 1.33),
+    ("short-alac.m4a", SHORT, 1.33), // Voice Memos "Lossless"
+    // Layered Voice Memos: SHORT on track 1, silence then a 1 kHz tone (to 2.0 s) on track 2.
+    ("layers.qta", SHORT, 2.0),
 ];
+
+#[test]
+fn every_sound_layer_is_mixed_in() {
+    let a = decode_file(&fixture("layers.qta"), &never()).expect("decode");
+    let secs = a.samples.len() as f32 / SAMPLE_RATE as f32;
+    assert!(
+        (secs - 2.0).abs() < 0.15,
+        "as long as the longer track (AAC padding aside): {secs:.2} s"
+    );
+    let at = |s: f32| (s * SAMPLE_RATE as f32) as usize;
+    // Only the voice (track 1) sounds before 0.8 s; only the tone (track 2) after 1.4 s.
+    let voice = rms(&a.samples[at(0.1)..at(0.75)]);
+    let tone = rms(&a.samples[at(1.45)..at(1.95)]);
+    assert!(voice > 0.005, "track 1 missing ({voice})");
+    assert!(tone > 0.1, "track 2 missing ({tone})");
+    let one = decode_file(&fixture("short.wav"), &never()).expect("decode");
+    assert!(
+        rms(&one.samples[at(0.1)..at(0.75)]) > voice,
+        "mixed at 1/tracks"
+    );
+}
+
+#[test]
+fn too_many_sound_layers_say_so() {
+    match decode_file(&fixture("five-layers.qta"), &never()) {
+        Err(TranscribeError::Unsupported(m)) => assert_eq!(
+            m,
+            "This recording has more sound layers than this app can mix (5)."
+        ),
+        other => panic!("expected unsupported, got {other:?}"),
+    }
+}
+
+/// A playback window is exactly the matching stretch of the whole decode (section 6.2).
+#[test]
+fn a_window_is_the_same_samples_as_the_whole() {
+    let path = fixture("en.mp3");
+    let whole = decode_bytes(std::fs::read(&path).expect("read"), Some("mp3"), &never())
+        .expect("decode")
+        .samples;
+    for window_ms in [300_000u64, 1_000, 700] {
+        let window = 3_000 / window_ms;
+        let file = std::fs::File::open(&path).expect("open");
+        let part = decode_window(
+            Box::new(file),
+            Some("mp3"),
+            window * window_ms,
+            window_ms,
+            &never(),
+        )
+        .expect("window");
+        let start = (window * window_ms * 16) as usize;
+        let end = (start + (window_ms * 16) as usize).min(whole.len());
+        assert_eq!(part.samples, whole[start..end], "window_ms {window_ms}");
+        let three = 3_000 * 16 - start;
+        assert_eq!(part.samples[three], whole[3_000 * 16]);
+    }
+    let file = std::fs::File::open(&path).expect("open");
+    let past = decode_window(Box::new(file), Some("mp3"), 60_000, 1_000, &never()).expect("past");
+    assert!(past.samples.is_empty());
+}
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -303,4 +371,46 @@ fn damage_in_the_middle_marks_the_audio_incomplete() {
         ..Audio::default()
     };
     assert!(!padded.is_incomplete());
+}
+
+#[test]
+fn codecs_are_probed_for_playback() {
+    let probe = |name: &str| {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_string());
+        probe_codec(std::fs::read(fixture(name)).expect("read"), ext.as_deref())
+    };
+    assert_eq!(probe("en.m4a"), Some(AudioCodec::Aac));
+    assert_eq!(probe("short-alac.m4a"), Some(AudioCodec::Alac));
+    assert_eq!(probe("en.mp3"), Some(AudioCodec::Mp3));
+    assert_eq!(probe("en.opus"), Some(AudioCodec::Opus));
+    assert_eq!(probe("short-vorbis.ogg"), Some(AudioCodec::Vorbis));
+    assert_eq!(probe("short.flac"), Some(AudioCodec::Flac));
+    assert_eq!(probe("short.wav"), Some(AudioCodec::Pcm));
+    assert_eq!(probe_codec(b"not audio at all".to_vec(), Some("m4a")), None);
+}
+
+#[test]
+fn a_window_read_from_a_plain_reader_matches_the_whole_decode() {
+    let bytes = std::fs::read(fixture("en.mp3")).expect("read");
+    let whole = decode_bytes(bytes.clone(), Some("mp3"), &never()).expect("decode");
+    let rate = SAMPLE_RATE as usize;
+    // Window 1 of 2 s windows holds 3.0 s.
+    let w = decode_window_reader(Cursor::new(bytes), Some("mp3"), 2_000, 2_000, &never())
+        .expect("window");
+    assert_eq!(w.samples.len(), 2 * rate);
+    assert_eq!(w.samples[rate], whole.samples[3 * rate]);
+}
+
+#[test]
+fn samples_round_trip_through_a_wav() {
+    let one = decode_file(&fixture("short.wav"), &never()).expect("decode");
+    let again = decode_bytes(wav_bytes(&one.samples), Some("wav"), &never()).expect("decode");
+    assert_eq!(again.samples.len(), one.samples.len());
+    let worst = one
+        .samples
+        .iter()
+        .zip(&again.samples)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(worst < 1e-3, "16-bit rounding only ({worst})");
 }

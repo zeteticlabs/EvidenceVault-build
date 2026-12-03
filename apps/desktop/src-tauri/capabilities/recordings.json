@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "recordings",
+  "description": "Recorded conversations: Voice Memos in a backup, adding files, listening, playback, the list, one recording, her time decision, and who is speaking. Main window only.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-recordings-list",
+    "allow-recording-get",
+    "allow-recording-set-time",
+    "allow-speakers-pending",
+    "allow-speaker-card",
+    "allow-speaker-decide",
+    "allow-source-recordings",
+    "allow-recordings-add",
+    "allow-recordings-listen",
+    "allow-recording-playback",
+    "allow-recording-audio"
+  ]
+}

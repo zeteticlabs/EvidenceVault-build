@@ -18,6 +18,13 @@ export const SPEECH_MODEL = {
     "Speech recognition: NVIDIA Parakeet TDT 0.6B v3 (nvidia/parakeet-tdt-0.6b-v3), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); converted to int8 ONNX by the sherpa-onnx project (k2-fsa). Run with sherpa-onnx (Apache-2.0).",
 };
 
+/** `transcribe::SPEAKER_MODELS` (RECORDINGS.md 4.1): the files that tell voices apart. */
+export const SPEAKER_FILES = {
+  bytes: 35_590_953,
+  attribution:
+    "Speaker separation: pyannote segmentation 3.0 (MIT, Copyright (c) 2022 CNRS) and 3D-Speaker CAM++ VoxCeleb (Apache-2.0, Alibaba 3D-Speaker), ONNX exports by the sherpa-onnx project (k2-fsa). Run with sherpa-onnx (Apache-2.0).",
+};
+
 /** `vault_core::TRANSCRIPT_NOTICE`. */
 export const TRANSCRIPT_NOTICE = "Machine transcript made on this computer; it may contain errors and is not the original recording.";
 
@@ -45,6 +52,8 @@ export function createMockTranscribe(opts: {
   /** Busy words when a heavier job runs (the overnight review). */
   busy: () => string | null;
   timeScale: number;
+  /** Recording counts of the open case. */
+  recordings?: () => { recordings: number; recordings_listened: number };
 }) {
   let present = opts.params.get("speech") === "ready";
   let enabled = present;
@@ -63,6 +72,12 @@ export function createMockTranscribe(opts: {
       download,
       voice_notes_total: all.length,
       voice_notes_transcribed: done ? all.filter((v) => done.has(v.sha256)).length : 0,
+      // The speaker files come with the speech files in the mock (same opt-in, RECORDINGS.md 4.1).
+      speakers_present: present,
+      speakers_download_bytes: SPEAKER_FILES.bytes,
+      speakers_attribution: SPEAKER_FILES.attribution,
+      recordings_total: opts.recordings?.().recordings ?? 0,
+      recordings_listened: opts.recordings?.().recordings_listened ?? 0,
     };
   };
 

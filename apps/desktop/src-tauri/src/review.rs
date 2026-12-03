@@ -33,6 +33,7 @@ fn document_kind(kind: ItemKind) -> Option<DocumentKind> {
         ItemKind::Csv => DocumentKind::Csv,
         ItemKind::Docx => DocumentKind::Docx,
         ItemKind::OtherDocument => DocumentKind::Other("Other".into()),
+        ItemKind::Recording => return None,
     })
 }
 
@@ -95,6 +96,7 @@ pub(crate) fn vault_query(q: UiTimelineQuery) -> TimelineQuery {
         match k {
             TimelineKind::Message => kinds.push(ItemKind::Message),
             TimelineKind::Document => kinds.extend(ItemKind::DOCUMENT_KINDS),
+            TimelineKind::Recording => kinds.push(ItemKind::Recording),
         }
     }
     kinds.sort();
@@ -154,12 +156,29 @@ impl Core {
                         count: t.count,
                     })
                     .collect(),
+                recordings: 0,
+                recordings_listened: 0,
+                recordings_awaiting_names: 0,
             };
+            let mut overview = overview;
+            for r in open.vault.recordings()? {
+                overview.recordings += 1;
+                match crate::recordings::summary_in(&open.vault, &r)?.state {
+                    crate::recordings::RecordingState::NeedsNames => {
+                        overview.recordings_listened += 1;
+                        overview.recordings_awaiting_names += 1;
+                    }
+                    crate::recordings::RecordingState::Listened
+                    | crate::recordings::RecordingState::Named => overview.recordings_listened += 1,
+                    _ => {}
+                }
+            }
             let exhibits_made = self.exhibits_made(&open.path);
             let runs = open.vault.review_runs()?;
             let facts = PathFacts {
                 messages: overview.message_count,
                 chats: overview.chat_count,
+                recordings: overview.recordings,
                 documents: overview.document_count,
                 documents_skipped: self.documents_skipped(&open.path),
                 newest: runs.first().map(|r| self.run_info(r)),
@@ -196,14 +215,24 @@ impl Core {
                 items: page
                     .items
                     .into_iter()
-                    .map(|i| match i {
-                        TimelineItem::Message(m) => UiTimelineItem::Message(m),
-                        TimelineItem::Document(d) => UiTimelineItem::Document(d),
+                    .map(|i| {
+                        Ok(match i {
+                            TimelineItem::Message(m) => UiTimelineItem::Message(m),
+                            TimelineItem::Document(d) => UiTimelineItem::Document(d),
+                            TimelineItem::Recording(r) => UiTimelineItem::Recording(
+                                crate::recordings::summary_in(&open.vault, &r)?,
+                            ),
+                        })
                     })
-                    .collect(),
+                    .collect::<ApiResult<_>>()?,
                 next_cursor: page.after,
                 prev_cursor: page.before,
                 total: page.total.unwrap_or(0),
+                transcript_matches: page
+                    .transcript_matches
+                    .into_iter()
+                    .filter(|id| id.starts_with("rec-"))
+                    .collect(),
             })
         })
     }
@@ -369,6 +398,7 @@ impl Core {
 pub(crate) struct PathFacts {
     pub messages: u64,
     pub chats: u64,
+    pub recordings: u64,
     pub documents: u64,
     pub documents_skipped: bool,
     /// The newest overnight run (any state).
@@ -398,16 +428,23 @@ pub(crate) fn case_path(f: &PathFacts) -> CasePath {
             state,
             detail,
         };
-    let messages = if f.messages > 0 {
+    let messages = if f.messages > 0 || f.recordings > 0 {
+        let mut parts = Vec::new();
+        if f.messages > 0 {
+            parts.push(format!(
+                "{} from {}",
+                counted(f.messages, "message", "messages"),
+                counted(f.chats, "conversation", "conversations")
+            ));
+        }
+        if f.recordings > 0 {
+            parts.push(counted(f.recordings, "recording", "recordings"));
+        }
         step(
             PathStepId::Messages,
             1,
             PathStepState::Done,
-            Some(format!(
-                "{} from {}",
-                counted(f.messages, "message", "messages"),
-                counted(f.chats, "conversation", "conversations")
-            )),
+            Some(parts.join(", ")),
         )
     } else {
         step(PathStepId::Messages, 1, PathStepState::Todo, None)
@@ -544,6 +581,7 @@ mod tests {
         let mut f = PathFacts {
             messages: 0,
             chats: 0,
+            recordings: 0,
             documents: 0,
             documents_skipped: false,
             newest: None,

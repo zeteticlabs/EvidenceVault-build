@@ -64,6 +64,17 @@ const COMMANDS: &[&str] = &[
     "transcribe_remove_model",
     "transcribe_run",
     "transcript_get",
+    "recordings_list",
+    "recording_get",
+    "recording_set_time",
+    "speakers_pending",
+    "speaker_card",
+    "speaker_decide",
+    "source_recordings",
+    "recordings_add",
+    "recordings_listen",
+    "recording_playback",
+    "recording_audio",
 ];
 
 fn main() {

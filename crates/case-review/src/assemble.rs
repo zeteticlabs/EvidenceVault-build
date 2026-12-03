@@ -7,7 +7,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use crate::categories::categories;
 use crate::types::{
     CandidateState, LookFirst, MorningReview, PatternCandidate, ReviewAnswer, ReviewCheck,
-    ReviewMonth, ReviewNote, ReviewPatterns, ReviewSection, ReviewSummary, ReviewVoiceNotes,
+    ReviewMonth, ReviewNote, ReviewPatterns, ReviewRecordings, ReviewSection, ReviewSummary,
+    ReviewVoiceNotes,
 };
 
 /// Shown at the top of the review in small print.
@@ -40,6 +41,7 @@ pub struct AssembleInput {
     /// Every candidate with its state.
     pub candidates: Vec<PatternCandidate>,
     pub voice_notes: ReviewVoiceNotes,
+    pub recordings: ReviewRecordings,
     pub checks: Vec<ReviewCheck>,
     /// Lines the app could not check (dropped NOTE / FLAG lines and removed answer lines).
     pub left_out: u64,
@@ -251,6 +253,7 @@ pub fn assemble(input: AssembleInput) -> MorningReview {
         months,
         patterns,
         voice_notes: input.voice_notes,
+        recordings: input.recordings,
         checks: input.checks,
         ai_notice: AI_NOTICE.to_string(),
         left_out_note: (input.left_out > 0).then(|| {

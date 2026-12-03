@@ -146,6 +146,9 @@ jobs:
       - name: Build the transcription speed check (for the bench job)
         run: cargo build --release -p transcribe --example transcribe_bench
 
+      - name: Build the two-voice check (for the bench job)
+        run: cargo build --release -p transcribe --example recording_bench
+
       - name: Upload the binaries for the bench job
         uses: actions/upload-artifact@v4
         with:
@@ -153,6 +156,7 @@ jobs:
           path: |
             target/release/evidence-vault.exe
             target/release/examples/transcribe_bench.exe
+            target/release/examples/recording_bench.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -240,7 +244,7 @@ jobs:
         with:
           name: bench-binaries
           path: bench-bin
-      - name: Download the pinned models (assistant 5.2 GB, speech 0.7 GB; SHA-256 checked)
+      - name: Download the pinned models (assistant 5.2 GB, speech 0.7 GB, speakers 36 MB; SHA-256 checked)
         # Not cached: the 5.2 GB assistant model would push the Rust build caches out.
         run: python .github/scripts/bench.py fetch bench-models
       - name: Make a fictional 60-second voice note (Windows text to speech)
@@ -276,8 +280,51 @@ jobs:
             $text = "$text $note"
           }
           $tts.Dispose()
+      - name: Make a fictional two-voice conversation (Windows text to speech)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $installed = $tts.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo }
+          "voices: $(($installed | ForEach-Object { "$($_.Name) ($($_.Gender))" }) -join ', ')"
+          if (@($installed).Count -lt 2) { throw "the two-voice test needs two text-to-speech voices; this runner has $(@($installed).Count)" }
+          $male = $installed | Where-Object { $_.Gender -eq 'Male' } | Select-Object -First 1
+          $female = $installed | Where-Object { $_.Gender -eq 'Female' } | Select-Object -First 1
+          if ($male -and $female) { $a = $male.Name; $b = $female.Name }
+          else { $a = $installed[0].Name; $b = $installed[1].Name }
+          "Alex Example: $a; Jordan Sample: $b"
+          $turns = @(
+            @("A", "Hi Jordan. About the pickup on Friday, I can be at the school gate at three fifteen."),
+            @("B", "That works. Sam has homework in the blue folder, please make sure it comes back on Monday."),
+            @("A", "Got it. Is the spelling test still on Monday morning, or did the teacher move it?"),
+            @("B", "It moved to Tuesday. And Riley has the dentist on the fourteenth at three thirty."),
+            @("A", "I can't leave work that early on the fourteenth. Could you take her this time?"),
+            @("B", "Yes, I'll take her. Can you drop them off on Saturday before ten instead?"),
+            @("A", "Saturday before ten is fine. I'll bring the soccer bag and the inhaler too."),
+            @("B", "Thanks. Text me if you're running late, before six please, not after.")
+          )
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          New-Item -ItemType Directory -Force two-voice-turns | Out-Null
+          $list = @()
+          for ($i = 0; $i -lt $turns.Count; $i++) {
+            $who = $turns[$i][0]
+            $tts.SelectVoice($(if ($who -eq "A") { $a } else { $b }))
+            $tts.Rate = -1
+            $wav = Join-Path $PWD "two-voice-turns/turn-$i.wav"
+            $tts.SetOutputToWaveFile($wav, $fmt)
+            $tts.Speak($turns[$i][1])
+            $tts.SetOutputToNull()
+            $list += [pscustomobject]@{ voice = $who; text = $turns[$i][1]; wav = $wav }
+          }
+          $tts.Dispose()
+          $list | ConvertTo-Json | Set-Content -Encoding utf8 two-voice-turns/turns.json
+          python .github/scripts/recordings_ci.py join two-voice-turns/turns.json two-voices.wav two-voices-truth.json
+      - name: Two-voice test
+        run: |
+          bench-bin/examples/recording_bench.exe bench-models two-voices.wav > recording-bench.json
+          python .github/scripts/recordings_ci.py check two-voices-truth.json recording-bench.json
       - name: Run the benchmark
-        run: python .github/scripts/bench.py run bench-bin/evidence-vault.exe bench-bin/examples/transcribe_bench.exe bench-models voice-note.wav bench.json
+        run: python .github/scripts/bench.py run bench-bin/evidence-vault.exe bench-bin/examples/transcribe_bench.exe bench-models voice-note.wav bench.json recording-bench.json
       - name: Upload bench.json
         uses: actions/upload-artifact@v4
         with:

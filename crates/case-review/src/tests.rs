@@ -67,6 +67,7 @@ fn plan(messages: &[ReviewMessage]) -> Vec<MonthPlan> {
         messages,
         names: &names,
         documents: &[],
+        recordings: &[],
         tz: Chicago,
     })
 }
@@ -85,6 +86,7 @@ fn the_typical_case_estimate_matches_section_8() {
         documents_to_read: 30,
         document_pages_to_read: 30,
         questions: 8,
+        ..OvernightCounts::default()
     };
     let base = estimate_seconds(&counts, &DEFAULT_SPEED);
     // About 5 h 35 min of work at the 4-thread CI speed x1.5 (run 47138566894).
@@ -200,6 +202,80 @@ fn a_big_month_is_split_at_about_2000_tokens() {
 
 fn march_batch() -> Batch {
     plan(&small_case())[1].batches[0].clone()
+}
+
+fn kitchen_talk(alex_confirmed: bool, shown: Option<DateTime<Utc>>) -> RecordingText {
+    RecordingText {
+        id: "rec-1".into(),
+        shown_utc: shown,
+        title: "Kitchen talk".into(),
+        separation_sha256: Some("ab".repeat(32)),
+        turns: vec![
+            RecordingTurnText {
+                voice: 1,
+                who: Some("You".into()),
+                may_flag: true,
+                offset_ms: 2_000,
+                end_ms: 5_000,
+                text: "Can you bring them back by six on Sunday?".into(),
+            },
+            RecordingTurnText {
+                voice: 2,
+                who: alex_confirmed.then(|| "Alex Example".into()),
+                may_flag: alex_confirmed,
+                offset_ms: 724_000,
+                end_ms: 731_000,
+                text: "You won't see the kids if you keep asking.".into(),
+            },
+        ],
+    }
+}
+
+fn plan_with(recordings: &[RecordingText]) -> Vec<MonthPlan> {
+    let names = names();
+    plan_months(CaseText {
+        messages: &[],
+        names: &names,
+        documents: &[],
+        recordings,
+        tz: Chicago,
+    })
+}
+
+/// docs/RECORDINGS.md section 5.2: recording turns are month lines; a FLAG may cite one only
+/// when its voice is confirmed as her or a person; the fingerprint follows her decisions.
+#[test]
+fn recording_turns_in_the_month_pass() {
+    let start = at(2024, 3, 14, 18, 2);
+    let months = plan_with(&[kitchen_talk(true, Some(start))]);
+    assert_eq!(months.len(), 1);
+    let b = &months[0].batches[0];
+    assert_eq!(b.items.len(), 2);
+    assert_eq!(b.items[1].kind, ItemKind::Recording);
+    assert_eq!(b.items[1].item_id, "rec-1@724000-731000");
+    assert_eq!(
+        b.items[1].line,
+        "[S2] 18:14 (recorded conversation, Kitchen talk 12:04) Alex Example: You won't see the kids if you keep asking."
+    );
+    let ok = r#"FLAG: Threats | [S2] | Alex | 2024-03-14 | "you won't see the kids""#;
+    let r = check_batch(ok, b);
+    assert_eq!(r.flags.len(), 1, "{r:?}");
+    assert_eq!(r.flags[0].item_id, "rec-1@724000-731000");
+    assert!(r.safety == case_assistant::safety::danger_cue(&b.items[1].text));
+
+    // Unconfirmed: NOTE only.
+    let unconfirmed = plan_with(&[kitchen_talk(false, Some(start))]);
+    let ub = &unconfirmed[0].batches[0];
+    assert_eq!(ub.items[1].who, "Voice 2 (not confirmed)");
+    let flag =
+        r#"FLAG: Threats | [S2] | Voice 2 (not confirmed) | 2024-03-14 | "you won't see the kids""#;
+    assert!(check_batch(flag, ub).flags.is_empty());
+    let note = r#"NOTE: Voice 2 (not confirmed) said "you won't see the kids" [S2]."#;
+    assert_eq!(check_batch(note, ub).notes.len(), 1);
+    // Her decision changes the fingerprint (the month is read again).
+    assert_ne!(unconfirmed[0].fingerprint, months[0].fingerprint);
+    // No recorded time: left out of every month.
+    assert!(plan_with(&[kitchen_talk(true, None)]).is_empty());
 }
 
 #[test]
@@ -465,6 +541,7 @@ fn review() -> MorningReview {
         },
         checks: Vec::new(),
         left_out: 7,
+        recordings: ReviewRecordings::default(),
         stopped_early: true,
     })
 }
@@ -587,6 +664,44 @@ fn notes_with_any_form_of_a_label_word_are_dropped() {
     }
     let ok = check_batch("NOTE: Alex said no to the weekend swap. [S2]", &b);
     assert_eq!(ok.notes.len(), 1);
+}
+
+/// docs/RECORDINGS.md section 5.2: recordings are transcribed at the audio speed and their
+/// voices told apart at `s_per_separate_minute`.
+#[test]
+fn recordings_add_listening_and_telling_voices_apart() {
+    let c = OvernightCounts {
+        voice_minutes: 10,
+        recordings: 6,
+        recordings_to_listen: 6,
+        recording_minutes: 130,
+        separate_minutes: 130,
+        ..OvernightCounts::default()
+    };
+    let s = &DEFAULT_SPEED;
+    let want = s.speech_load_s + 140.0 * s.s_per_audio_minute + 130.0 * s.s_per_separate_minute;
+    assert!((estimate_seconds(&c, s) - want).abs() < 1e-6);
+    // Without the speaker files nothing is separated.
+    let no_speakers = OvernightCounts {
+        separate_minutes: 0,
+        ..c
+    };
+    let want = s.speech_load_s + 140.0 * s.s_per_audio_minute;
+    assert!((estimate_seconds(&no_speakers, s) - want).abs() < 1e-6);
+    // Only separation left (transcripts already there): the models still load.
+    let separate_only = OvernightCounts {
+        separate_minutes: 20,
+        ..OvernightCounts::default()
+    };
+    let want = s.speech_load_s + 20.0 * s.s_per_separate_minute;
+    assert!((estimate_seconds(&separate_only, s) - want).abs() < 1e-6);
+    // A profile saved before recordings reads the default.
+    let mut json = serde_json::to_value(s).expect("json");
+    json.as_object_mut()
+        .expect("object")
+        .remove("s_per_separate_minute");
+    let old: SpeedProfile = serde_json::from_value(json).expect("old profile");
+    assert_eq!(old.s_per_separate_minute, s.s_per_separate_minute);
 }
 
 #[test]

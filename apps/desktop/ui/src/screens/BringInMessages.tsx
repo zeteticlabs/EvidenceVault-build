@@ -13,6 +13,10 @@ import { ErrorBox, PageHead, SecretField, Steps, useFocusHeading } from "../comp
 import { Details } from "../components/Fold.tsx";
 import { plugInNeeds } from "./AddDocuments.tsx";
 import { screenForStep, stepAction, useCaseHome } from "../state/path.ts";
+import type { SourceRecordings } from "../ipc-types.ts";
+import { RecordingsCard, VoiceMemosChecklist, defaultMemoKeys } from "../components/RecordingsCard.tsx";
+import { AddRecordingsJob } from "../components/RecordingJobs.tsx";
+import { CONSENT_NOTE, RECORDING_EXTENSIONS, STEP1_LABEL } from "../lib/recordings.ts";
 
 /** The wizard's steps. "Password" shows only for a backup that needs one. */
 export function importSteps(needsPassword: boolean): string[] {
@@ -42,6 +46,12 @@ export function BringInMessages() {
   const [exportTz, setExportTz] = useState("UTC");
   const [exportOrder, setExportOrder] = useState<DateOrder>("MonthFirst");
   const sessionRef = useRef<string | null>(null);
+  // Voice Memos in the open backup (RECORDINGS.md 1.1): all ticked, joining the same import.
+  const [memos, setMemos] = useState<SourceRecordings | null>(null);
+  const [memoKeys, setMemoKeys] = useState<string[]>([]);
+  // Recording files picked from the conversations part ("Add recording files").
+  const [filesPicked, setFilesPicked] = useState<string[] | null>(null);
+  const addJob = useJob("recordingsAdd");
   // False once this screen is gone: a source that finishes opening after that is closed at
   // once, so its decrypted copy is never left behind.
   const aliveRef = useRef(true);
@@ -122,8 +132,18 @@ export function BringInMessages() {
       sessionRef.current = session.session;
       setPassword("");
       dispatch({ type: "opened", session });
+      setMemos(null);
+      setMemoKeys([]);
       const threads = await api.sourceThreads(session.session);
       if (aliveRef.current) dispatch({ type: "threads", threads });
+      // A backup's Voice Memos (Messages on this Mac has none).
+      if (spec !== "MacMessages") {
+        const found = await api.sourceRecordings(session.session).catch(() => ({ found: [], listed_not_in_backup: 0, empty_note: null }));
+        if (aliveRef.current) {
+          setMemos(found);
+          setMemoKeys(defaultMemoKeys(found));
+        }
+      }
     } catch (e) {
       if (!aliveRef.current) return;
       const err = e as ApiError;
@@ -196,8 +216,9 @@ export function BringInMessages() {
             handle_keys: [],
             since: s.since ? localToUtc(s.since, null, tz) : null,
             until: s.until ? localEndOfDayUtc(s.until, tz) : null,
+            ...(memoKeys.length > 0 ? { recordings: memoKeys } : {}),
           }),
-        { label: session.label },
+        { label: session.label, memos: memoKeys.length },
       );
       dispatch({ type: "back-to-idle" });
     } catch (e) {
@@ -214,7 +235,16 @@ export function BringInMessages() {
   // A WhatsApp file has no contacts or attachments to copy.
   const stageOrder: ImportStage[] = /WhatsApp chat export/.test(job?.info.label ?? "")
     ? ["Opening", "ReadingMessages", "Saving", "Checking"]
-    : ["Opening", "ReadingContacts", "ReadingMessages", "CopyingAttachments", "Saving", "Checking"];
+    : (job?.info.memos ?? 0) > 0
+      ? ["Opening", "ReadingContacts", "ReadingMessages", "CopyingAttachments", "CopyingRecordings", "Saving", "Checking"]
+      : ["Opening", "ReadingContacts", "ReadingMessages", "CopyingAttachments", "Saving", "Checking"];
+  const recDone = job?.done?.recordings ?? null;
+  const onlyRecordings =
+    !!summary && summary.messages_added === 0 && summary.messages_already_present === 0 && (recDone?.added ?? 0) + (recDone?.already_present ?? 0) > 0;
+  const pickRecordingFiles = async () => {
+    const paths = await api.pickFiles("Choose recordings", { name: "Recordings", extensions: [...RECORDING_EXTENSIONS] });
+    if (paths.length > 0) setFilesPicked(paths);
+  };
   const fraction = stagedFraction(stageOrder, progress?.stage ?? null, progress?.done ?? 0, progress?.total ?? 0);
   const timeLeft = useTimeLeft(view === "progress", fraction);
 
@@ -326,7 +356,15 @@ export function BringInMessages() {
             sessionRef.current = null;
             dispatch({ type: "back" });
           }}
+          memos={s.spec === "MacMessages" ? undefined : memos}
+          memoKeys={memoKeys}
+          onMemoToggle={(k) => setMemoKeys((ks) => (ks.includes(k) ? ks.filter((x) => x !== k) : [...ks, k]))}
+          onMemoToggleAll={(on) => setMemoKeys(on ? defaultMemoKeys(memos) : [])}
+          onAddFiles={() => void pickRecordingFiles()}
         />
+      )}
+      {view === "threads" && (filesPicked || addJob) && (
+        <AddRecordingsJob picked={addJob ? null : filesPicked} onCancelPick={() => setFilesPicked(null)} onAddMore={() => void pickRecordingFiles()} back="import" />
       )}
       {view === "progress" && (
         <JobCard
@@ -349,20 +387,30 @@ export function BringInMessages() {
       )}
       {view === "done" && summary && (
         <JobCard
-          title="Your messages are in"
+          title={onlyRecordings ? "Your recordings are in" : "Your messages are in"}
           phase="done"
           level={1}
           done={{
             changes: [
-              summary.messages_added > 0
-                ? `${plural(summary.messages_added, "message")} came in, with ${plural(summary.attachments_added, "picture or file", "pictures and files")}`
-                : "Nothing new came in: every message chosen was already in this case",
-              ...(summary.messages_already_present > 0
-                ? [`${plural(summary.messages_already_present, "message")} were already in the case (kept once, not doubled)`]
+              ...(recDone && (recDone.added > 0 || recDone.already_present > 0)
+                ? [
+                    `${plural(recDone.added, "recording")} came in from Voice Memos${recDone.already_present > 0 ? ` (${recDone.already_present} ${recDone.already_present === 1 ? "was" : "were"} already in your case)` : ""}`,
+                  ]
                 : []),
-              summary.attachments_missing === 0
-                ? "Every picture and file listed was found"
-                : `${plural(summary.attachments_missing, "picture or file", "pictures and files")} were listed but weren't in the backup. Exhibits say so where each one belongs.`,
+              // A Voice Memos only import has no message lines.
+              ...(onlyRecordings
+                ? []
+                : [
+                    summary.messages_added > 0
+                      ? `${plural(summary.messages_added, "message")} came in, with ${plural(summary.attachments_added, "picture or file", "pictures and files")}`
+                      : "Nothing new came in: every message chosen was already in this case",
+                    ...(summary.messages_already_present > 0
+                      ? [`${plural(summary.messages_already_present, "message")} were already in the case (kept once, not doubled)`]
+                      : []),
+                    summary.attachments_missing === 0
+                      ? "Every picture and file listed was found"
+                      : `${plural(summary.attachments_missing, "picture or file", "pictures and files")} were listed but weren't in the backup. Exhibits say so where each one belongs.`,
+                  ]),
             ],
             needsYou: [],
             next: {
@@ -390,6 +438,15 @@ export function BringInMessages() {
             ],
             extra: (
               <>
+                {recDone && recDone.listed_not_in_backup > 0 && (
+                  <p className="meta">
+                    {plural(recDone.listed_not_in_backup, "more recording is", "more recordings are")} listed on the phone, but their sound is not in this backup. They are probably kept only in iCloud.
+                  </p>
+                )}
+                {recDone && recDone.added > 0 && (
+                  <p className="meta">They will be listened to in the overnight review, or open one from your timeline.</p>
+                )}
+                {recDone && recDone.added > 0 && <p className="consent-note">{CONSENT_NOTE}</p>}
                 {summary.hash_mismatches > 0 && (
                   <p className="msg msg-warn">{plural(summary.hash_mismatches, "file")} didn't match their fingerprint and were not stored.</p>
                 )}
@@ -445,8 +502,8 @@ function SourceStep(props: {
   return (
     <div className="stack">
       <PageHead
-        title="Bring in messages"
-        lede="Choose where your messages are. A backup of your iPhone on this computer works best."
+        title={STEP1_LABEL}
+        lede="Choose where your messages are. A backup of your iPhone on this computer works best. Recordings are further down."
       />
       {!sources && props.busy && <p className="meta" role="status">Looking for iPhone backups on this computer…</p>}
       {sources && (
@@ -561,6 +618,7 @@ function SourceStep(props: {
           Choose a backup folder…
         </button>
       </div>
+      <RecordingsCard />
       <section className="section stack-sm" aria-labelledby="wa-export-h">
         <h2 id="wa-export-h" className="field-label">WhatsApp</h2>
         <p className="meta">
@@ -643,6 +701,12 @@ function ThreadsStep(props: {
   onDates: (since: string, until: string) => void;
   onStart: () => void;
   onBack: () => void;
+  /** Voice Memos in this backup (undefined: not a backup, null: still looking). */
+  memos?: SourceRecordings | null;
+  memoKeys: string[];
+  onMemoToggle: (key: string) => void;
+  onMemoToggleAll: (on: boolean) => void;
+  onAddFiles: () => void;
 }) {
   const [only, setOnly] = useState<"all" | "messages" | "whatsapp">("all");
   // The Before card (GUIDED-FLOW section 3) between choosing and starting.
@@ -661,6 +725,8 @@ function ThreadsStep(props: {
   const allShownOn = shown.length > 0 && shown.every((t) => props.chosen.includes(t.chat_guid));
   const chosenCount = props.threads.filter((t) => props.chosen.includes(t.chat_guid)).reduce((n, t) => n + t.message_count, 0);
   const datesBad = props.since && props.until && props.since > props.until;
+  const memoCount = props.memos ? props.memoKeys.length : 0;
+  const nothing = props.chosen.length === 0 && memoCount === 0;
   if (confirming) {
     return (
       <div className="stack">
@@ -670,8 +736,13 @@ function ThreadsStep(props: {
           level={1}
           before={{
             willDo: [
-              `Copy ${formatCount(chosenCount)} messages from ${plural(props.chosen.length, "conversation")} into your case file`,
-              "Copy their pictures, videos and voice notes, each with a fingerprint",
+              ...(props.chosen.length > 0
+                ? [
+                    `Copy ${formatCount(chosenCount)} messages from ${plural(props.chosen.length, "conversation")} into your case file`,
+                    "Copy their pictures, videos and voice notes, each with a fingerprint",
+                  ]
+                : []),
+              ...(memoCount > 0 ? [`Copy ${plural(memoCount, "Voice Memos recording")}, each exactly as it is, with a fingerprint`] : []),
             ],
             duration: null,
             durationNote: "Many pictures and videos can make it take up to an hour.",
@@ -778,12 +849,20 @@ function ThreadsStep(props: {
         <p className="hint">Leave both empty to bring in every message from these conversations. Dates are in {props.tz.replace(/_/g, " ")} time.</p>
         {datesBad && <p className="text-critical">The “from” date is after the “until” date.</p>}
       </fieldset>
+      {props.memos !== undefined && (
+        <VoiceMemosChecklist
+          found={props.memos}
+          chosen={props.memoKeys}
+          tz={props.tz}
+          onToggle={props.onMemoToggle}
+          onToggleAll={props.onMemoToggleAll}
+          onAddFiles={props.onAddFiles}
+        />
+      )}
       <ErrorBox error={props.error} />
       <div className="row">
-        <button className="btn btn-primary btn-lg" onClick={() => setConfirming(true)} disabled={props.chosen.length === 0 || props.busy || !!datesBad}>
-          {props.chosen.length === 0
-            ? "Choose at least one conversation"
-            : `Bring in ${plural(props.chosen.length, "conversation")} (${formatCount(chosenCount)} messages)`}
+        <button className="btn btn-primary btn-lg" onClick={() => setConfirming(true)} disabled={nothing || props.busy || !!datesBad}>
+          {bringInLabel(props.chosen.length, chosenCount, memoCount)}
         </button>
         <button className="btn btn-quiet" onClick={props.onBack}>
           Back
@@ -791,6 +870,16 @@ function ThreadsStep(props: {
       </div>
     </div>
   );
+}
+
+/** The start button of the conversations part: conversations, Voice Memos, or both. */
+export function bringInLabel(chats: number, messages: number, memos: number): string {
+  if (chats === 0 && memos === 0) return "Choose at least one conversation or recording";
+  const parts = [
+    chats > 0 ? `${plural(chats, "conversation")} (${formatCount(messages)} messages)` : null,
+    memos > 0 ? plural(memos, "recording") : null,
+  ].filter(Boolean);
+  return `Bring in ${parts.join(" and ")}`;
 }
 
 /** "Which name is you?" for a WhatsApp chat export, with the weaker-evidence note first. */

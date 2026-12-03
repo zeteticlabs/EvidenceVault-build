@@ -21,6 +21,7 @@ pub mod error;
 mod export;
 mod overnight;
 mod power;
+pub mod recordings;
 mod review;
 mod sources;
 mod speed;
@@ -270,6 +271,17 @@ pub fn run() {
             transcription::transcribe_remove_model,
             transcription::transcribe_run,
             transcription::transcript_get,
+            recordings::recordings_list,
+            recordings::recording_get,
+            recordings::recording_set_time,
+            recordings::speakers_pending,
+            recordings::speaker_card,
+            recordings::speaker_decide,
+            recordings::source_recordings,
+            recordings::recordings_add,
+            recordings::recordings_listen,
+            recordings::recording_playback,
+            recordings::recording_audio,
         ])
         .build(tauri::generate_context!());
     let app = match app {

@@ -22,8 +22,8 @@ pub use catalog::{
 pub use labels::labels_a_person;
 pub use prompt::{APP_NAME, SAFETY_BLOCK, Starter, items_block, starter, starters, system_prompt};
 pub use retrieval::{
-    AskInput, Evidence, EvidenceItem, EvidenceKind, VOICE_NOTE_LABEL, gather,
-    voice_note_transcripts,
+    AskInput, Evidence, EvidenceItem, EvidenceKind, RECORDING_LABEL, VOICE_NOTE_LABEL, gather,
+    voice_name, voice_note_transcripts,
 };
 pub use verify::{Verified, verify};
 

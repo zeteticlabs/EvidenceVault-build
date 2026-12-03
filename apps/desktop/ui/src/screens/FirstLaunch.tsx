@@ -12,6 +12,11 @@ export function lockShortcutWords(mac: boolean): string {
     : "Press Ctrl + Shift + L at any time and your case locks at once. \"Lock now\" is also at the bottom left.";
 }
 
+/** The first window's headline (docs/RECORDINGS.md 1.1a: it must say the app takes recordings). */
+export const FIRST_HEADLINE = "Your messages, recordings and documents, ready for your lawyer";
+/** The short line under the lede. */
+export const VOICE_MEMOS_LINE = "Voice Memos come from the same iPhone backup, or you can add recording files.";
+
 /** Screen 1: what the app does and never does; not legal advice. */
 export function FirstLaunch() {
   const { dispatch } = useApp();
@@ -37,13 +42,14 @@ export function FirstLaunch() {
           <BrandMark /> Evidence Vault
         </div>
         <h1 id="first-title" tabIndex={-1} data-autofocus-heading>
-          Your messages and documents, ready for your lawyer
+          {FIRST_HEADLINE}
         </h1>
         <p className="lede" style={{ fontSize: 16 }}>
-          This app copies messages from your own iPhone backup and the documents you choose into a locked case on
-          this computer, then turns what you pick into numbered PDF exhibits with a record that they weren't
-          changed.
+          This app copies messages and recordings from your own iPhone backup, and the documents and recording files you
+          choose, into a locked case on this computer, then turns what you pick into numbered PDF exhibits with a record
+          that they weren't changed.
         </p>
+        <p className="meta welcome-memos">{VOICE_MEMOS_LINE}</p>
 
         <section aria-labelledby="never-title">
           <h2 id="never-title" className="sr-only">
@@ -58,7 +64,7 @@ export function FirstLaunch() {
                 <span className="promise-title">Stays on this computer</span>
                 <span className="promise-text">
                   Your case never leaves this computer: no cloud, no account. It goes online only when you press Download for an
-                  optional helper, and only to fetch that helper's files.
+                  optional helper (the AI helper, or voice-note and recording listening), and only to fetch its files.
                 </span>
               </span>
             </li>

@@ -27,6 +27,8 @@ pub const MAX_DOCUMENT_CHARS: usize = 400;
 pub enum ItemKind {
     Message,
     VoiceNote,
+    /// A run of one voice's turns in a recorded conversation (item id: its turn id).
+    Recording,
     Document,
 }
 
@@ -41,6 +43,48 @@ pub struct DocItem {
     pub from_picture: bool,
 }
 
+/// A recorded conversation for the month pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordingText {
+    pub id: String,
+    /// Her time when she set one, else as read. Recordings without one are left out of
+    /// months (the review lists them as "no date").
+    pub shown_utc: Option<DateTime<Utc>>,
+    pub title: String,
+    /// `content_sha256` of the current separation (part of the month fingerprint).
+    pub separation_sha256: Option<String>,
+    /// Joined turns, in order.
+    pub turns: Vec<RecordingTurnText>,
+}
+
+/// One joined turn of a recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordingTurnText {
+    /// 0 = voices not separated.
+    pub voice: u32,
+    /// The confirmed name: "You", the person's name, or "Someone else: ..."; `None` when
+    /// she has not named the voice.
+    pub who: Option<String>,
+    /// True when she named the voice as herself or a person in the case: the only turns a
+    /// FLAG may cite.
+    pub may_flag: bool,
+    pub offset_ms: u64,
+    /// End of the turn's last word (with `offset_ms`, the turn id).
+    pub end_ms: u64,
+    pub text: String,
+}
+
+impl RecordingTurnText {
+    /// How the turn's speaker is written on its line.
+    pub fn speaker(&self) -> String {
+        match &self.who {
+            Some(w) => w.clone(),
+            None if self.voice == 0 => "Voice (not separated)".into(),
+            None => format!("Voice {} (not confirmed)", self.voice),
+        }
+    }
+}
+
 /// Everything the batches are made from.
 #[derive(Clone, Copy, Debug)]
 pub struct CaseText<'a> {
@@ -48,7 +92,18 @@ pub struct CaseText<'a> {
     /// Handle key -> display name.
     pub names: &'a HashMap<String, String>,
     pub documents: &'a [DocItem],
+    pub recordings: &'a [RecordingText],
     pub tz: Tz,
+}
+
+/// `12:04` or `1:02:03` from milliseconds.
+pub fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
 }
 
 /// One line of a batch.
@@ -180,6 +235,8 @@ struct Pending {
     text: String,
     /// Local `HH:MM` shown on the line.
     hhmm: String,
+    /// For a recording: "(recorded conversation, Kitchen talk 12:04)".
+    prefix: String,
     sort: (Option<DateTime<Utc>>, usize),
 }
 
@@ -187,6 +244,10 @@ impl Pending {
     fn body(&self, label: &str) -> String {
         match self.kind {
             ItemKind::Document => format!("[{label}] document: {}: {}", self.who, self.text),
+            ItemKind::Recording => format!(
+                "[{label}] {} {} {}: {}",
+                self.hhmm, self.prefix, self.who, self.text
+            ),
             _ => format!("[{label}] {} {}: {}", self.hhmm, self.short, self.text),
         }
     }
@@ -232,6 +293,7 @@ pub fn plan_months(case: CaseText<'_>) -> Vec<MonthPlan> {
             date: Some(local.date_naive()),
             text,
             hhmm: local.format("%H:%M").to_string(),
+            prefix: String::new(),
             sort: (Some(m.sent_utc), i),
         };
         let lines = per_month.entry(month.clone()).or_default();
@@ -277,12 +339,59 @@ pub fn plan_months(case: CaseText<'_>) -> Vec<MonthPlan> {
             date: Some(at.with_timezone(&tz).date_naive()),
             text,
             hhmm: String::new(),
+            prefix: String::new(),
             sort: (Some(at), usize::MAX - i),
         });
     }
 
+    for (ri, r) in case.recordings.iter().enumerate() {
+        let Some(shown) = r.shown_utc else { continue };
+        let title = clean_text(&r.title, 80);
+        for (ti, t) in r.turns.iter().enumerate() {
+            if !has_words(&t.text) {
+                continue;
+            }
+            let at = shown + chrono::Duration::milliseconds(t.offset_ms as i64);
+            let month = month_of(at, tz);
+            let local = at.with_timezone(&tz);
+            let speaker = clean_text(&t.speaker(), 120);
+            let turn_id = format!("{}@{}-{}", r.id, t.offset_ms, t.end_ms);
+            // The fingerprint follows the separation and her decisions: a changed name re-reads
+            // the month.
+            let g = guids.entry(month.clone()).or_default();
+            g.push(format!(
+                "rec:{turn_id}:{}:{}",
+                t.voice,
+                t.who.as_deref().unwrap_or("-")
+            ));
+            if let Some(sha) = &r.separation_sha256 {
+                g.push(format!("recsep:{}:{sha}", r.id));
+            }
+            per_month.entry(month).or_default().push(Pending {
+                item_id: turn_id,
+                kind: ItemKind::Recording,
+                from_me: t.who.as_deref() == Some("You"),
+                short: if t.who.is_some() {
+                    first_name(&speaker)
+                } else {
+                    speaker.clone()
+                },
+                who: speaker,
+                when_utc: Some(at),
+                date: Some(local.date_naive()),
+                text: clean_text(&t.text, MAX_ITEM_CHARS),
+                hhmm: local.format("%H:%M").to_string(),
+                prefix: format!("(recorded conversation, {title} {})", clock(t.offset_ms)),
+                sort: (Some(at), usize::MAX / 2 + ri * 100_000 + ti),
+            });
+        }
+    }
+
     let mut out = Vec::new();
     for (month, mut lines) in per_month.into_iter().rev() {
+        if let Some(g) = guids.get_mut(&month) {
+            g.dedup();
+        }
         lines.sort_by_key(|a| a.sort);
         let mut g = guids.remove(&month).unwrap_or_default();
         g.sort();

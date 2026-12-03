@@ -168,6 +168,7 @@ fn item_id(item: &UiTimelineItem) -> String {
     match item {
         UiTimelineItem::Message(m) => m.guid.clone(),
         UiTimelineItem::Document(d) => d.id.clone(),
+        UiTimelineItem::Recording(r) => r.id.clone(),
     }
 }
 
@@ -421,6 +422,7 @@ fn full_flow_from_backup_to_exhibit_to_wipe() -> TestResult {
         let t = match item {
             UiTimelineItem::Message(m) => Some(m.sent_utc),
             UiTimelineItem::Document(d) => d.document_date_utc,
+            UiTimelineItem::Recording(r) => r.recorded_utc,
         };
         match t {
             Some(t) => {
@@ -521,7 +523,7 @@ fn full_flow_from_backup_to_exhibit_to_wipe() -> TestResult {
         .iter()
         .find_map(|i| match i {
             UiTimelineItem::Document(d) => Some(d.clone()),
-            UiTimelineItem::Message(_) => None,
+            UiTimelineItem::Message(_) | UiTimelineItem::Recording(_) => None,
         })
         .ok_or("a document")?;
     assert!(core.tag_add(&some_doc.id, "For exhibit")?);
@@ -586,6 +588,8 @@ fn full_flow_from_backup_to_exhibit_to_wipe() -> TestResult {
         chronology_xlsx: false,
         chronology_private_notes: false,
         print_tag_names: false,
+        recording_ids: Vec::new(),
+        include_recording_audio: true,
     };
     let preview = core.export_preview(&spec)?;
     assert_eq!(preview.selected_messages, 1);

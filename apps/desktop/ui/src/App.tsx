@@ -17,6 +17,7 @@ import { SettingsScreen } from "./screens/Settings.tsx";
 import { AskScreen } from "./screens/Ask.tsx";
 import { OvernightScreen } from "./screens/Overnight.tsx";
 import { MorningReviewScreen } from "./screens/MorningReview.tsx";
+import { RecordingScreen } from "./screens/Recording.tsx";
 import { clearChat } from "./state/assistant.ts";
 import { forgetReviewPlace } from "./state/reviewPlace.ts";
 import { CheckIcon, LockIcon } from "./components/icons.tsx";
@@ -64,6 +65,9 @@ export function App() {
         setIsMock(mock);
         const wanted = mock ? new URLSearchParams(location.search).get("screen") : null;
         dispatch({ type: "loaded", app, screen: wanted && SCREENS.has(wanted as CaseScreen) ? (wanted as CaseScreen) : null });
+        // Mock only: `&focus=` opens that item (e.g. `?screen=recording&focus=rec-soccer@64000`).
+        const focus = mock ? new URLSearchParams(location.search).get("focus") : null;
+        if (focus && wanted && SCREENS.has(wanted as CaseScreen) && app.unlocked) dispatch({ type: "navigate", screen: wanted as CaseScreen, focusItem: focus });
       } catch (e) {
         dispatch({ type: "load-failed", message: (e as { message?: string }).message ?? "The app could not start." });
       }
@@ -204,6 +208,8 @@ const JOB_SCREEN: Record<JobKind, CaseScreen> = {
   overnight: "overnight",
   speedTest: "overnight",
   speechDownload: "settings",
+  recordingsAdd: "import",
+  recordingsListen: "import",
 };
 
 function Shell() {
@@ -348,6 +354,7 @@ function Shell() {
         {model.screen === "review" && <MorningReviewScreen />}
         {model.screen === "exhibit" && <MakeExhibit />}
         {model.screen === "settings" && <SettingsScreen />}
+        {model.screen === "recording" && <RecordingScreen key={model.focusItem ?? ""} />}
       </main>
     </div>
   );

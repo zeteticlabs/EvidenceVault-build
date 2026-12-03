@@ -130,7 +130,7 @@ const ASSISTANT_FILE = { id: "gemma4-e4b", name: "Standard (Gemma 4 E4B)", bytes
 export const STAGE_LABELS: Record<OvernightStageId, string> = {
   Prepare: "Get the AI helper files ready",
   Documents: "Read text from document pictures",
-  VoiceNotes: "Listen to voice notes",
+  VoiceNotes: "Listen to voice notes and recordings",
   Questions: "Answer 8 questions about your case",
   Months: "Read your messages month by month",
   Assemble: "Put together your morning review",
@@ -217,7 +217,12 @@ export function estimateBase(c: OvernightCounts, s: SpeedProfile): number {
   const k = s.s_per_1k_prompt_tokens;
   const g = s.s_per_generated_token;
   const documents = c.document_pages_to_read * s.s_per_document_page;
-  const voice = c.voice_notes_to_transcribe > 0 ? s.speech_load_s + c.voice_minutes * s.s_per_audio_minute : 0;
+  // RECORDINGS.md 5.2: recordings are listened to in the same stage, and their voices told apart.
+  const recMin = c.recording_minutes ?? 0;
+  const voice =
+    c.voice_notes_to_transcribe > 0 || recMin > 0
+      ? s.speech_load_s + (c.voice_minutes + recMin) * s.s_per_audio_minute + (c.separate_minutes ?? 0) * (s.s_per_separate_minute ?? 9)
+      : 0;
   const questions = c.questions > 0 ? 1.15 * k + c.questions * (2.05 * k + 350 * g) : 0;
   const months = c.batches > 0 ? 0.65 * k + c.batches * (2.05 * k + 110 * g) : 0;
   const load = c.questions > 0 || c.batches > 0 ? s.assistant_load_s : 0;
@@ -407,6 +412,11 @@ export function createMockOvernight(ctx: {
   /** Locks the case and emits `locked`. */
   lock: (reason: "OvernightDone") => void;
   timeScale: number;
+  /** Recorded conversations (RECORDINGS.md 5.2): tonight's counts and the review section. */
+  recordings?: {
+    counts: () => Pick<OvernightCounts, "recordings" | "recordings_to_listen" | "recording_minutes" | "separate_minutes" | "recordings_relisten_named">;
+    review: () => MorningReview["recordings"];
+  };
 }) {
   const { params, emit } = ctx;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms * ctx.timeScale));
@@ -490,6 +500,7 @@ export function createMockOvernight(ctx: {
       documents_to_read: units.filter((u) => u.stage === "Documents").length,
       document_pages_to_read: units.filter((u) => u.stage === "Documents").length,
       questions: units.filter((u) => u.stage === "Questions").length,
+      ...(ctx.recordings?.counts() ?? {}),
     };
   };
 
@@ -867,6 +878,7 @@ export function createMockOvernight(ctx: {
         not_relevant: cands.filter((c) => c.state === "NotRelevant").length,
       },
       voice_notes: { transcribed: heard.length, minutes, items, notice: TRANSCRIPT_NOTICE },
+      recordings: ctx.recordings?.review() ?? null,
       checks,
       ai_notice: AI_NOTICE,
       left_out_note: "Lines the app could not check were left out: 7.",

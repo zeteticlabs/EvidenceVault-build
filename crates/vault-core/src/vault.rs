@@ -35,6 +35,7 @@ use crate::model::{
 use crate::query::{MessageFilter, MessageQuery};
 use crate::schema::{
     SCHEMA, SCHEMA_VERSION, UPGRADE_1_TO_2, UPGRADE_2_TO_3, UPGRADE_3_TO_4, UPGRADE_4_TO_5,
+    UPGRADE_5_TO_6,
 };
 use crate::timefmt::{fmt_ts, parse_opt_ts, parse_ts};
 
@@ -169,6 +170,36 @@ pub struct VerifyReport {
     /// the last save to them (`review_digest`). `None` when no such digest was recorded.
     #[serde(default)]
     pub review_digest_matches: Option<bool>,
+    /// Recordings (raw rows) checked for their blob.
+    #[serde(default)]
+    pub recordings_checked: u64,
+    /// Ids of recordings whose blob the vault does not list.
+    #[serde(default)]
+    pub recording_blobs_missing: Vec<String>,
+    /// Whether the recording tables still match the last recorded `recording_digest`.
+    #[serde(default)]
+    pub recording_digest_matches: Option<bool>,
+    /// Speaker separations re-hashed from their stored rows.
+    #[serde(default)]
+    pub speaker_rows_checked: u64,
+    /// Recording ids of separations that no longer hash to the digest taken when saved.
+    #[serde(default)]
+    pub speaker_rows_altered: Vec<String>,
+    /// Whether `speaker_separations` still matches the last recorded `speaker_digest`.
+    #[serde(default)]
+    pub speaker_digest_matches: Option<bool>,
+    /// Recording ids whose separation was made from a transcript that is no longer the saved
+    /// one (listened to again). Reported, and their turns are never exported, but not part of
+    /// [`VerifyReport::is_ok`]: listening again is a normal state.
+    #[serde(default)]
+    pub speaker_separations_stale: Vec<String>,
+    /// Recording ids whose "Who is speaking?" decisions (or voice prints) do not match her
+    /// decisions replayed from the audit log.
+    #[serde(default)]
+    pub speaker_decisions_mismatched: Vec<String>,
+    /// Recording ids whose time corrections do not match the audit log.
+    #[serde(default)]
+    pub recording_times_mismatched: Vec<String>,
 }
 
 impl VerifyReport {
@@ -187,6 +218,12 @@ impl VerifyReport {
             && self.transcript_digest_matches != Some(false)
             && self.review_rows_altered.is_empty()
             && self.review_digest_matches != Some(false)
+            && self.recording_blobs_missing.is_empty()
+            && self.recording_digest_matches != Some(false)
+            && self.speaker_rows_altered.is_empty()
+            && self.speaker_digest_matches != Some(false)
+            && self.speaker_decisions_mismatched.is_empty()
+            && self.recording_times_mismatched.is_empty()
     }
 }
 
@@ -335,6 +372,7 @@ impl Vault {
         tx.execute_batch(UPGRADE_2_TO_3)?;
         tx.execute_batch(UPGRADE_3_TO_4)?;
         tx.execute_batch(UPGRADE_4_TO_5)?;
+        tx.execute_batch(UPGRADE_5_TO_6)?;
         for (k, v) in [
             ("schema_version", SCHEMA_VERSION),
             ("case_id", config.case_id.as_str()),
@@ -349,6 +387,8 @@ impl Vault {
         let digest = raw_digest(&tx)?;
         let transcripts = transcript_digest(&tx)?;
         let review = review_digest(&tx)?;
+        let recordings = recording_digest(&tx)?;
+        let speakers = speaker_digest(&tx)?;
         audit::append(
             &tx,
             "vault_created",
@@ -358,6 +398,8 @@ impl Vault {
                 "raw_digest": digest.0,
                 "transcript_digest": transcripts.0,
                 "review_digest": review.0,
+                "recording_digest": recordings.0,
+                "speaker_digest": speakers.0,
             }),
         )?;
         tx.commit()?;
@@ -384,7 +426,7 @@ impl Vault {
             .optional()?;
         match schema.as_deref() {
             Some(v) if v == SCHEMA_VERSION => {}
-            Some(old @ ("1" | "2" | "3" | "4")) => upgrade_schema(&mut conn, old)?,
+            Some(old @ ("1" | "2" | "3" | "4" | "5")) => upgrade_schema(&mut conn, old)?,
             _ => {
                 return Err(VaultError::Corrupt(format!(
                     "unexpected schema version {schema:?}"
@@ -842,6 +884,22 @@ impl Vault {
         Ok(out)
     }
 
+    /// How many messages each person sent (handle key -> count), for ordering people by how
+    /// much they write.
+    pub fn messages_by_sender(&self) -> Result<std::collections::HashMap<String, u64>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT sender, COUNT(*) FROM messages WHERE sender IS NOT NULL AND is_from_me = 0
+             GROUP BY sender",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (k, n) = row?;
+            out.insert(k, u64::try_from(n).unwrap_or(0));
+        }
+        Ok(out)
+    }
+
     /// Every handle, sorted by key.
     pub fn handles(&self) -> Result<Vec<Handle>> {
         let mut stmt = self
@@ -1021,9 +1079,16 @@ impl Vault {
 
     // ------------------------------------------------------------------ blobs
 
-    /// Decrypts a blob and checks that its bytes hash to `sha256`.
+    /// Decrypts a blob and checks that its bytes hash to `sha256`. Reads both blob formats
+    /// (`EVB1` whole, `EVB2` chunked); use [`Vault::open_blob_reader`] for large recordings.
     pub fn read_blob(&self, sha256: &Sha256Hex) -> Result<Vec<u8>> {
         let path = blob_path(&self.dir.join(BLOBS_DIR), sha256)?;
+        if crate::blobs::is_chunked(&path, sha256)? {
+            let mut out = Vec::new();
+            let mut reader = self.open_blob_reader(sha256)?;
+            crate::blobs::read_all(&mut reader, &mut out, sha256)?;
+            return Ok(out);
+        }
         let sealed = match fs::read(&path) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -1213,7 +1278,7 @@ impl Vault {
         for sha in shas {
             let sha = Sha256Hex(sha);
             report.blobs_checked += 1;
-            match self.read_blob(&sha) {
+            match self.check_blob(&sha) {
                 Ok(_) => report.blobs_ok += 1,
                 Err(VaultError::BlobMissing(_)) => report.blobs_missing.push(sha),
                 Err(_) => report.blobs_bad.push(sha),
@@ -1293,12 +1358,21 @@ impl Vault {
             Some(d) => Some(review_digest(&self.conn)?.0 == d),
             None => None,
         };
+        crate::recordings::verify_recordings(&self.conn, &events, &mut report)?;
 
         let chain = audit::check(&self.conn)?;
         report.audit_entries = chain.entries;
         report.audit_chain_ok = chain.ok;
         report.audit_first_bad_seq = chain.first_bad_seq;
         Ok(report)
+    }
+
+    /// Tests in other crates only: runs one SQL statement on the open database (to tamper
+    /// with a row and see `verify()` catch it).
+    #[cfg(feature = "testkit")]
+    #[doc(hidden)]
+    pub fn testkit_execute(&self, sql: &str) -> Result<usize> {
+        Ok(self.conn.execute(sql, [])?)
     }
 
     /// Direct access to the database for this crate's tests.
@@ -1441,20 +1515,42 @@ fn upgrade_schema(conn: &mut Connection, from: &str) -> Result<()> {
             Some(d) => Some(raw_digest(&tx)?.0 == d),
             None => None,
         }
+    } else if from == "5" {
+        // A schema 5 vault records the raw, transcript and review digests: all three must
+        // still match before the upgrade records new ones.
+        let events = audit::all(&tx)?;
+        let mut checked = None;
+        for (key, current) in [
+            ("raw_digest", raw_digest(&tx)?),
+            ("transcript_digest", transcript_digest(&tx)?),
+            ("review_digest", review_digest(&tx)?),
+        ] {
+            if let Some(d) = last_recorded(&events, key) {
+                checked = Some(checked.unwrap_or(true) && current.0 == d);
+            }
+        }
+        checked
     } else {
         None
     };
-    if from != "4" {
+    if from != "4" && from != "5" {
         tx.execute_batch(UPGRADE_3_TO_4)?;
     }
-    tx.execute_batch(UPGRADE_4_TO_5)?;
+    if from != "5" {
+        tx.execute_batch(UPGRADE_4_TO_5)?;
+    }
+    tx.execute_batch(UPGRADE_5_TO_6)?;
     let added = match from {
-        "4" => "the overnight review (empty)",
-        "3" => "machine transcripts of audio attachments (empty), the overnight review (empty)",
+        "5" => "recorded conversations (empty)",
+        "4" => "the overnight review (empty), recorded conversations (empty)",
+        "3" => {
+            "machine transcripts of audio attachments (empty), the overnight review (empty), \
+             recorded conversations (empty)"
+        }
         _ => {
             "message unsent and Recently Deleted fields (empty for existing rows), documents, \
              document dates, machine transcripts of audio attachments (empty), the overnight \
-             review (empty)"
+             review (empty), recorded conversations (empty)"
         }
     };
     tx.execute(
@@ -1464,6 +1560,8 @@ fn upgrade_schema(conn: &mut Connection, from: &str) -> Result<()> {
     let digest = raw_digest(&tx)?;
     let transcripts = transcript_digest(&tx)?;
     let review = review_digest(&tx)?;
+    let recordings = recording_digest(&tx)?;
+    let speakers = speaker_digest(&tx)?;
     audit::append(
         &tx,
         "schema_upgraded",
@@ -1475,6 +1573,8 @@ fn upgrade_schema(conn: &mut Connection, from: &str) -> Result<()> {
             "raw_digest": digest.0,
             "transcript_digest": transcripts.0,
             "review_digest": review.0,
+            "recording_digest": recordings.0,
+            "speaker_digest": speakers.0,
         }),
     )?;
     tx.commit()?;
@@ -1545,6 +1645,30 @@ pub(crate) fn review_digest(conn: &Connection) -> Result<Sha256Hex> {
     )
 }
 
+/// SHA-256 over every row of the raw recording tables (`recordings`, `recording_sources`).
+/// Written by vault creation, schema upgrades and recording imports, each of which records it
+/// as `recording_digest`. Kept apart from [`raw_digest`], whose definition does not change.
+pub(crate) fn recording_digest(conn: &Connection) -> Result<Sha256Hex> {
+    tables_digest(
+        conn,
+        b"ievault-recordings-v1\n",
+        &[
+            ("recordings", "id"),
+            ("recording_sources", "recording_id, record_id, source_path"),
+        ],
+    )
+}
+
+/// SHA-256 over every row of `speaker_separations` (derived). Recorded as `speaker_digest` by
+/// vault creation, schema upgrades and every separation save or removal.
+pub(crate) fn speaker_digest(conn: &Connection) -> Result<Sha256Hex> {
+    tables_digest(
+        conn,
+        b"ievault-speakers-v1\n",
+        &[("speaker_separations", "recording_id")],
+    )
+}
+
 /// The value of `key` in the newest audit event that records one (e.g. `raw_digest`).
 pub(crate) fn last_recorded(events: &[audit::AuditEvent], key: &str) -> Option<String> {
     events.iter().rev().find_map(|e| {
@@ -1598,6 +1722,7 @@ pub(crate) fn source_kind_label(k: &SourceKind) -> &'static str {
         SourceKind::RawMessagesDb => "raw_messages_db",
         SourceKind::ImportedFiles => "imported_files",
         SourceKind::WhatsAppChatExport => "whatsapp_chat_export",
+        SourceKind::RecordingFiles => "recording_files",
     }
 }
 
@@ -1622,16 +1747,17 @@ fn clean_tag(tag: &str) -> Result<&str> {
 }
 
 /// Checks that `id` is a stored message GUID or document id (tags and notes go on either).
-fn require_item(conn: &Connection, id: &str) -> Result<()> {
+pub(crate) fn require_item(conn: &Connection, id: &str) -> Result<()> {
     let found = conn
         .query_row(
             "SELECT 1 FROM messages WHERE guid = ?1
-             UNION ALL SELECT 1 FROM documents WHERE id = ?1 LIMIT 1",
+             UNION ALL SELECT 1 FROM documents WHERE id = ?1
+             UNION ALL SELECT 1 FROM recordings WHERE id = ?1 LIMIT 1",
             [id],
             |_| Ok(()),
         )
         .optional()?;
-    found.ok_or_else(|| VaultError::NotFound(format!("message or document {id}")))
+    found.ok_or_else(|| VaultError::NotFound(format!("message, document or recording {id}")))
 }
 
 /// True when `m` hashes to `recorded`, either in today's form or, for a message without the
@@ -1696,7 +1822,7 @@ pub(crate) fn check_sha256(sha256: &Sha256Hex) -> Result<()> {
 }
 
 /// Checks that `sha256` is 64 lowercase hex characters and returns its blob file path.
-fn blob_path(blobs_dir: &Path, sha256: &Sha256Hex) -> Result<PathBuf> {
+pub(crate) fn blob_path(blobs_dir: &Path, sha256: &Sha256Hex) -> Result<PathBuf> {
     let s = sha256.0.as_str();
     if s.len() != 64 || !s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(VaultError::InvalidHash(s.to_string()));

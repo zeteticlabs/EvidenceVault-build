@@ -140,6 +140,9 @@ pub(crate) fn measure(
         s_per_document_page,
         assistant_load_s,
         speech_load_s,
+        // Measured on the speed check's clip by the overnight stage once the speaker files are
+        // here; until then the CI figure.
+        s_per_separate_minute: DEFAULT_SPEED.s_per_separate_minute,
         threads: std::thread::available_parallelism()
             .map(|n| u32::try_from(n.get()).unwrap_or(u32::MAX))
             .unwrap_or(1),

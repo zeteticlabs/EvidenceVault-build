@@ -118,6 +118,15 @@ pub struct CaseOverview {
     /// Audio files (distinct SHA-256) that have a machine transcript.
     #[serde(default)]
     pub transcripts: u64,
+    /// Recorded conversations in the case.
+    #[serde(default)]
+    pub recordings: u64,
+    /// Recordings with a machine transcript.
+    #[serde(default)]
+    pub recordings_listened: u64,
+    /// Recordings whose voices are told apart and still need her "Who is speaking?" answers.
+    #[serde(default)]
+    pub recordings_awaiting_names: u64,
 }
 
 impl Vault {
@@ -285,6 +294,11 @@ impl Vault {
             transcripts: count("SELECT COUNT(DISTINCT attachment_sha256) FROM transcripts")?,
             ..CaseOverview::default()
         };
+        (
+            o.recordings,
+            o.recordings_listened,
+            o.recordings_awaiting_names,
+        ) = crate::recordings::recording_counts(self)?;
 
         let (first, last): (Option<String>, Option<String>) = self.conn.query_row(
             "SELECT MIN(sent_utc), MAX(sent_utc) FROM messages",
@@ -323,6 +337,12 @@ impl Vault {
                 .into_iter()
                 .map(|(kind, count)| KindCount { kind, count }),
         );
+        if o.recordings > 0 {
+            o.counts_by_kind.push(KindCount {
+                kind: ItemKind::Recording,
+                count: o.recordings,
+            });
+        }
 
         let mut stmt = self.conn.prepare(
             "SELECT record_json, imported_at_utc FROM extraction_records ORDER BY rowid",

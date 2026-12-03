@@ -29,6 +29,39 @@ import {
 } from "../lib/words.ts";
 import { ErrorBox } from "../components/ui.tsx";
 import { PATTERN_TAGS } from "../lib/patterns.ts";
+import { useApp } from "../context.ts";
+import type { RecordingSummary } from "../ipc-types.ts";
+import { formatLength, originWords, recordingStateWords } from "../lib/recordings.ts";
+import { RecordingTime } from "../components/RecordingTime.tsx";
+import { openRecording } from "../state/recordingNav.ts";
+import { timelineItemId } from "../state/timeline.ts";
+
+/** A recording in the side panel: its time (editable), length, and the way to its page. */
+function RecordingDetails(props: {
+  r: RecordingSummary;
+  tz: string;
+  searchText: string | null;
+  transcriptHit: boolean;
+  onChanged: (r: RecordingSummary) => void;
+}) {
+  const { go } = useApp();
+  const { r } = props;
+  return (
+    <section className="panel-section" aria-label="Recording">
+      <p className="doc-title">{r.title}</p>
+      <RecordingTime rec={r} tz={props.tz} onChanged={props.onChanged} />
+      <p className="meta">
+        {formatLength(r.duration_ms)} · {originWords(r)} · {recordingStateWords(r.state)}
+      </p>
+      {props.transcriptHit && <p className="rec-hit">Matched in a machine transcript</p>}
+      <div>
+        <button type="button" className="btn btn-primary" onClick={() => openRecording(go, "timeline", r.id, null, props.searchText)}>
+          Open the recording
+        </button>
+      </div>
+    </section>
+  );
+}
 
 /** The side panel for one timeline item: details, context, tags, notes, "Add to exhibit". */
 export function TimelinePanel(props: {
@@ -43,8 +76,12 @@ export function TimelinePanel(props: {
   onClose: () => void;
   onItemChanged: (item: TimelineItem) => void;
   onTagsChanged: () => void;
+  /** The timeline's search words (a recording opens at the first turn that has them). */
+  searchText?: string | null;
+  /** The search matched this recording's machine transcript. */
+  transcriptHit?: boolean;
 }) {
-  const id = "Message" in props.item ? props.item.Message.guid : props.item.Document.id;
+  const id = timelineItemId(props.item);
   const [tags, setTags] = useState<string[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [error, setError] = useState<ApiError | null>(null);
@@ -96,7 +133,7 @@ export function TimelinePanel(props: {
   };
 
   const inExhibit = tags.includes(EXHIBIT_TAG);
-  const title = "Message" in props.item ? "Message" : "Document";
+  const title = "Message" in props.item ? "Message" : "Recording" in props.item ? "Recording" : "Document";
 
   return (
     <aside className="panel" aria-label={`${title} details`} onKeyDown={onKey}>
@@ -113,6 +150,14 @@ export function TimelinePanel(props: {
         <ErrorBox error={error} />
         {"Message" in props.item ? (
           <MessageDetails m={props.item.Message} {...props} />
+        ) : "Recording" in props.item ? (
+          <RecordingDetails
+            r={props.item.Recording}
+            tz={props.tz}
+            searchText={props.searchText ?? null}
+            transcriptHit={props.transcriptHit ?? false}
+            onChanged={(r) => props.onItemChanged({ Recording: r })}
+          />
         ) : (
           <DocumentDetails d={props.item.Document} tz={props.tz} onChanged={(d) => props.onItemChanged({ Document: d })} />
         )}

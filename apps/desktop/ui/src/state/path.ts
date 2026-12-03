@@ -7,10 +7,11 @@ import { useSyncExternalStore } from "react";
 import { api } from "../api.ts";
 import type { CaseHome, CasePath, OvernightRunInfo, PathStep, PathStepId } from "../ipc-types.ts";
 import type { CaseScreen } from "./app.ts";
+import { STEP1_LABEL } from "../lib/recordings.ts";
 
 /** The steps in order, with her words and the screen each opens. */
 export const PATH_STEPS: ReadonlyArray<{ id: PathStepId; number: number; label: string; screen: CaseScreen }> = [
-  { id: "Messages", number: 1, label: "Bring in your messages", screen: "import" },
+  { id: "Messages", number: 1, label: STEP1_LABEL, screen: "import" },
   { id: "Documents", number: 2, label: "Add your documents (optional)", screen: "documents" },
   { id: "Overnight", number: 3, label: "Prepare my case overnight", screen: "overnight" },
   { id: "Review", number: 4, label: "Read your morning review", screen: "review" },
@@ -66,12 +67,12 @@ export function homeSentence(home: CaseHome): string {
   const overnight = step("Overnight");
   if (home.overview.message_count === 0 && path.next === "Messages") {
     return home.overview.document_count > 0
-      ? "Your case has documents but no messages yet. Start by bringing in the messages from your iPhone."
-      : "Your case is ready. Start by bringing in the messages from your iPhone.";
+      ? "Your case has documents but no messages yet. Start by bringing in the messages and recordings from your iPhone."
+      : "Your case is ready. Start by bringing in the messages and recordings from your iPhone.";
   }
   switch (path.next) {
     case "Messages":
-      return "Start by bringing in the messages from your iPhone.";
+      return "Start by bringing in the messages and recordings from your iPhone.";
     case "Documents":
       return "You have brought in your messages. Next, add any letters, emails or screenshots you have, or skip this step.";
     case "Overnight":

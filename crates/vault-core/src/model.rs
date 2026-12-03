@@ -183,6 +183,8 @@ pub enum SourceKind {
     /// was written by WhatsApp but can be edited after export, so it is weaker evidence than a
     /// phone backup.
     WhatsAppChatExport,
+    /// Recording files the user picked (audio files or folders on this computer).
+    RecordingFiles,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

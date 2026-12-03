@@ -86,6 +86,7 @@ export function importStageLabel(s: ImportStage): string {
     ReadingContacts: "Reading contact names",
     ReadingMessages: "Reading messages",
     CopyingAttachments: "Copying pictures and files",
+    CopyingRecordings: "Copying Voice Memos",
     Saving: "Saving into your case",
     Checking: "Confirming it was saved",
   }[s];

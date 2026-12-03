@@ -15,6 +15,7 @@ import { JobCard, type JobNeed, type JobStepView } from "../components/JobCard.t
 import { cancelJob, clearJob, trackJob, useJob } from "../state/jobs.ts";
 import { refreshCaseHome, useCaseHome } from "../state/path.ts";
 import { gb } from "./Ask.tsx";
+import { relistenLine } from "../lib/recordings.ts";
 
 /** Fixed words (docs/OVERNIGHT.md section 7). */
 export const OVERNIGHT_WORDS = {
@@ -52,6 +53,11 @@ export function willDoLines(plan: OvernightPlan): string[] {
   if (plan.download_bytes > 0) out.push(`Download the AI helper files (${gb(plan.download_bytes)}, once)`);
   if (c.document_pages_to_read > 0) out.push(`Read text from ${plural(c.documents_to_read, "document picture")}`);
   if (c.voice_notes_to_transcribe > 0) out.push(`Listen to ${plural(c.voice_notes_to_transcribe, "voice note")} (${plural(c.voice_minutes, "minute")})`);
+  // RECORDINGS.md 5.2: recordings in the same stage, with the voices told apart.
+  if ((c.recordings_to_listen ?? 0) > 0)
+    out.push(
+      `Listen to ${plural(c.recordings_to_listen ?? 0, "recording")} (${plural(c.recording_minutes ?? 0, "minute")})${(c.separate_minutes ?? 0) > 0 ? " and tell the voices apart" : ""}`,
+    );
   if (c.questions > 0) out.push(`Answer ${plural(c.questions, "question")} about your case, with sources`);
   if (c.batches > 0) out.push(`Read ${plural(c.messages, "message")} month by month (${plural(c.months, "month")}) and look for patterns`);
   out.push("Put together your morning review");
@@ -379,6 +385,7 @@ export function OvernightScreen() {
               extra: (
                 <>
                   <StageList stages={plan.stages} />
+                  {relistenLine(plan.counts.recordings_relisten_named ?? 0) && <p className="msg msg-warn">{relistenLine(plan.counts.recordings_relisten_named ?? 0)}</p>}
                   {plan.notice_needed && (
                     <Fold title="About the AI helper: it is not a lawyer" level={3} className="jc-notice">
                       <div className="stack-sm">

@@ -21,6 +21,7 @@ local-llm = { path = "crates/local-llm" }
 case-assistant = { path = "crates/case-assistant" }
 case-review = { path = "crates/case-review" }
 transcribe = { path = "crates/transcribe" }
+ingest-recordings = { path = "crates/ingest-recordings" }
 
 # Pinned to exactly what imessage-database 5.0.1 uses: only one libsqlite3-sys may exist in the graph.
 # vault-core turns on SQLCipher for it; SQLCipher still reads plain (unkeyed) SQLite files.

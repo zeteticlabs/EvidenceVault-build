@@ -159,6 +159,12 @@ pub struct UiCaseOverview {
     pub records: Vec<ExtractionRecord>,
     /// Tags in use, most used first.
     pub tags: Vec<UiTagCount>,
+    /// Recorded conversations in the case.
+    pub recordings: u64,
+    /// Of those, listened to (a transcript is saved).
+    pub recordings_listened: u64,
+    /// Of those, waiting for her "Who is speaking?" choices.
+    pub recordings_awaiting_names: u64,
 }
 
 /// What `case_overview()` returns.
@@ -264,6 +270,8 @@ pub struct SourceSessionInfo {
     /// WhatsApp apps found in a backup ("WhatsApp", "WhatsApp Business"); their chats are
     /// listed with the Messages ones.
     pub whatsapp: Vec<String>,
+    /// Voice Memos recordings found in a backup (0 = none).
+    pub voice_memos: u64,
 }
 
 /// What a WhatsApp "Export chat" file holds (`chat_export_preview`).
@@ -308,6 +316,9 @@ pub struct ImportSelection {
     pub since: Option<DateTime<Utc>>,
     /// Sent before.
     pub until: Option<DateTime<Utc>>,
+    /// Voice Memos to copy (`FoundRecording.key`s from `source_recordings`).
+    #[serde(default)]
+    pub recordings: Vec<String>,
 }
 
 // --------------------------------------------------------------------------- jobs
@@ -330,6 +341,8 @@ pub enum ImportStage {
     ReadingMessages,
     /// Copying attachments out of the source.
     CopyingAttachments,
+    /// Copying Voice Memos out of the backup.
+    CopyingRecordings,
     /// Encrypting into the case.
     Saving,
     /// Reading back what was saved.
@@ -358,8 +371,20 @@ pub struct ImportDone {
     pub job: String,
     /// What came in.
     pub summary: Option<ImportSummary>,
+    /// Voice Memos copied with this import (none chosen: `None`).
+    #[serde(default)]
+    pub recordings: Option<RecordingImportCounts>,
     /// Why it stopped.
     pub error: Option<ApiError>,
+}
+
+/// Voice Memos copied by an import (`RecordingImportSummary` in `ipc-types.ts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingImportCounts {
+    pub added: u64,
+    pub already_present: u64,
+    /// Rows of the Voice Memos list whose sound is not in this backup.
+    pub listed_not_in_backup: u64,
 }
 
 /// Event `docs-progress`.
@@ -465,6 +490,8 @@ pub enum ExportFileKind {
     ChronologyDocx,
     /// `Exhibit A chronology.xlsx`: the list of events for Excel.
     ChronologyXlsx,
+    /// A recording's audio file, byte for byte (`recordings/R-1 name.m4a`).
+    RecordingAudio,
 }
 
 /// One file written by an export.
@@ -536,6 +563,8 @@ pub enum TimelineKind {
     Message,
     /// Documents of every kind.
     Document,
+    /// Recorded conversations.
+    Recording,
 }
 
 /// Paging direction as the UI sends it.
@@ -581,6 +610,8 @@ pub enum UiTimelineItem {
     Message(Message),
     /// A document (text is a 300-character preview).
     Document(Document),
+    /// A recorded conversation.
+    Recording(crate::recordings::RecordingSummary),
 }
 
 /// One timeline page, oldest first.
@@ -594,6 +625,8 @@ pub struct UiTimelinePage {
     pub prev_cursor: Option<String>,
     /// Items matching the filters in total.
     pub total: u64,
+    /// Recording ids whose machine transcript matched the search text.
+    pub transcript_matches: Vec<String>,
 }
 
 /// Which context to show around a message.
@@ -711,6 +744,12 @@ pub struct ExportSpec {
     /// category is her own label, and her lawyer may not want it on a filed exhibit.
     #[serde(default)]
     pub print_tag_names: bool,
+    /// Recordings to include (`recordings_list` ids).
+    #[serde(default)]
+    pub recording_ids: Vec<String>,
+    /// Copy each chosen recording's audio file into the exhibit folder (missing: on).
+    #[serde(default = "crate::util::default_true")]
+    pub include_recording_audio: bool,
 }
 
 /// Counts shown before an export runs.
@@ -734,6 +773,10 @@ pub struct ExportPreview {
     pub bates_prefix: String,
     /// Plain-words warnings.
     pub warnings: Vec<String>,
+    /// Recordings included.
+    pub recordings: u64,
+    /// Bytes of their audio files copied into the folder (0 when not included).
+    pub recording_audio_bytes: u64,
 }
 
 /// Paths as strings for the UI.
