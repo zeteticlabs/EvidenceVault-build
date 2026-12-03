@@ -320,9 +320,13 @@ jobs:
           python .github/scripts/recordings_ci.py join two-voice-turns/turns.json two-voices.wav two-voices-truth.json
           # Known limit (recorded, not asserted): two voices of the same gender. With only one
           # voice per gender on the runner, one voice at two speaking rates stands in (weaker).
-          $groups = $installed | Group-Object Gender | Where-Object { $_.Count -ge 2 } | Select-Object -First 1
-          if ($groups) { $c = $groups.Group[0].Name; $d = $groups.Group[1].Name; $stand = $false }
-          else { $c = $a; $d = $a; $stand = $true }
+          # "Microsoft David Desktop" and "Microsoft David" are one voice: compare names without " Desktop".
+          $c = $null; $d = $null
+          foreach ($g in ($installed | Group-Object Gender)) {
+            $distinct = @($g.Group | Sort-Object { $_.Name -replace ' Desktop$', '' } -Unique)
+            if ($distinct.Count -ge 2) { $c = $distinct[0].Name; $d = $distinct[1].Name; break }
+          }
+          if ($c) { $stand = $false } else { $c = $a; $d = $a; $stand = $true }
           "same gender: $c / $d (stand-in: $stand)"
           New-Item -ItemType Directory -Force same-voice-turns | Out-Null
           $same = @()

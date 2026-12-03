@@ -1139,6 +1139,21 @@ test passed with 2 voices found, 8 of 8 turns on the right voice and 98.1% of sp
 the right voice. The 58.7 s conversation took 7.5 s to listen to and 6.5 s to tell the voices
 apart: `s_per_separate_minute` 6.61 (9.915 at x1.5), `s_per_audio_minute` 7.73 (11.6).
 
+6. Known limits, recorded and never asserted (`recordings_ci.py report`, merged into
+   `bench.json` as `recordings_known_limits` and shown in the job summary): **quick turns**
+   (the same conversation with 0.15 s between turns), **same gender** (two different installed
+   voices of one gender, names compared without " Desktop", which is the same voice; one voice
+   at two rates stands in when the runner has only one per gender) and **an hour-long file**
+   (the conversation 60 times with 0.7 s gaps, run through PowerShell to time it and read its
+   peak working set). The hour-long step fails only when peak memory is over 6144 MB.
+
+Measured (run 47216741265, 2026-12-03): quick turns passed the two-voice bar (8 of 8 turns,
+96.8% of speech time). The hour-long file (59.4 min, 480 turns) kept 480 of 480 turns and
+98.3% of speech time on the right voice, took 919 s end to end (7.2 s per audio minute to
+listen, 8.2 s to tell voices apart: linear with length) and peaked at 1401 MB. The
+same-gender test in that run compared one voice with itself (fixed since); see the next run's
+`bench.json`.
+
 Unit tests of the pure parts (`speakers.rs`, `ingest-recordings`, vault-core, case-review,
 case-assistant, export-engine) need no model and run in the `cargo test` job (and locally under
 section 0's limits).
