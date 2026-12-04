@@ -3,6 +3,7 @@
  * screens are rendered to markup, the player runs against a fake audio element, and the mock
  * backend stands in for the vault.
  */
+import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -17,10 +18,18 @@ import {
   NO_VOICE_MEMOS,
   PERSON_ADD_NOTE,
   addDoneWords,
+  LABEL_PHRASES,
+  LABEL_STEMS,
+  LABEL_WORDS,
+  NAME_IS_A_LABEL,
   addPersonLabel,
+  fixNameNote,
+  nearPerson,
   peopleOnCard,
+  personButtonLabel,
   personNameProblem,
   samePersonName,
+  tidyPersonName,
   choiceInput,
   listenBefore,
   parseTurnId,
@@ -358,6 +367,93 @@ describe("A person in the case…", () => {
     const soccer = await api.speakerDecide("rec-soccer", 2, null, false);
     expect(soccer.people.map((p) => p.name)).toEqual(["Jordan Sample"]);
     expect(soccer.voices.find((v) => v.voice === 2)?.suggestion?.words).toBe("Looks like Jordan Sample. Right?");
+  });
+});
+
+describe("A person in the case…: after the first review", () => {
+  const typedAlex = { handle_key: "person-1", name: "Alex Example", messages: 0, typed: true, recordings: 3 };
+
+  it("a label is not a name, in her words; the lists match the Rust ones", () => {
+    for (const bad of ["Narcissist", "Abuser", "My abusive ex", "bad dad"]) expect(personNameProblem(bad)).toBe(NAME_IS_A_LABEL);
+    expect(personNameProblem("Coach Taylor")).toBeNull();
+    const rust = readFileSync(new URL("../../../../crates/case-assistant/src/labels.rs", import.meta.url), "utf8");
+    const list = (name: string) => {
+      const m = new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`).exec(rust);
+      return [...(m?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+    };
+    expect(list("LABEL_WORDS")).toEqual(LABEL_WORDS);
+    expect(list("LABEL_STEMS")).toEqual(LABEL_STEMS);
+    expect(list("LABEL_PHRASES")).toEqual(LABEL_PHRASES);
+  });
+
+  it("invisible characters from a pasted name do not make a twin", () => {
+    expect(tidyPersonName("\u2068Alex Example\u2069")).toBe("Alex Example");
+    expect(tidyPersonName("\u202EAlex\u200B \uFEFFExample")).toBe("Alex Example");
+    expect(tidyPersonName("\u200Cab\u200Ccd\u200C")).toBe("ab\u200Ccd");
+    expect(addPersonLabel([typedAlex], "\u2068alex example\u2069")).toBe("Use Alex Example");
+    expect(personNameProblem("\u200B\u2068")).toBe("Type the person's name.");
+  });
+
+  it("a name sharing a word with someone in the case is asked about, and Add stays", () => {
+    expect(nearPerson([typedAlex], "Alex")?.name).toBe("Alex Example");
+    expect(nearPerson([typedAlex], "alex exmaple")?.name).toBe("Alex Example");
+    expect(nearPerson([typedAlex], "Alex Example")).toBeNull();
+    expect(nearPerson([typedAlex], "Jordan Sample")).toBeNull();
+    const html = render(
+      createElement(SpeakerCardView, {
+        card: card([voice({ voice: 2, label: "Voice 2" })], { people: [typedAlex] }),
+        tz: TZ,
+        player: null,
+        onCard: () => undefined,
+        initialAdding: { voice: 2, name: "Alex" },
+      }),
+    );
+    expect(html).toContain("Is this Alex Example?");
+    expect(html).toContain("Use Alex Example");
+    expect(html).toContain("Add Alex");
+  });
+
+  it("a typed person and a message person with the same name can be told apart", () => {
+    const fromMessages = { handle_key: "+15555550142", name: "Alex Example", messages: 40 };
+    const people = [typedAlex, fromMessages];
+    expect(personButtonLabel(typedAlex, people)).toBe("Alex Example (you typed)");
+    expect(personButtonLabel(fromMessages, people)).toBe("Alex Example (messages)");
+    expect(personButtonLabel(typedAlex, [typedAlex])).toBe("Alex Example");
+    const html = render(createElement(SpeakerCardView, { card: card([voice({ voice: 2, label: "Voice 2" })], { people }), tz: TZ, player: null, onCard: () => undefined }));
+    expect(html).toContain("Alex Example (you typed)");
+    expect(html).toContain("Alex Example (messages)");
+  });
+
+  it("Fix the name says how many recordings it changes and offers choosing someone else", () => {
+    expect(fixNameNote(1)).toBe("The new name shows on 1 recording with this person, and in exhibits you make from now on.");
+    expect(fixNameNote(3)).toBe("The new name shows on all 3 recordings with this person, and in exhibits you make from now on.");
+    const decided = voice({ voice: 2, label: "Alex Example", decision: { Person: { handle_key: "person-1", name: "Alex Example" } } });
+    const c = card([voice({ decision: "Me" }), decided], { people: [typedAlex] });
+    const html = render(createElement(SpeakerCardView, { card: c, tz: TZ, player: null, onCard: () => undefined, initialFixing: { voice: 2, name: "Alex Example" } }));
+    expect(html).toContain("all 3 recordings");
+    expect(html).toContain("Is this voice someone else?");
+    expect(html).toContain("Choose who it is instead");
+  });
+
+  it("through the backend: Undo right after Add takes the unused person out again", async () => {
+    setBackend(createMockBackend({ timeScale: 0.01, params: "people=none" }));
+    await api.acknowledgeDisclaimer();
+    await api.vaultOpen(SAMPLE, "example passphrase");
+    const dentist = (await api.speakersPending())[0];
+    const id = dentist?.recording.id ?? "";
+    await expect(api.speakerNamePerson(id, 2, "Narcissist")).rejects.toMatchObject({ code: "InvalidInput", message: NAME_IS_A_LABEL });
+    const named = await api.speakerNamePerson(id, 2, "Alex Exmaple");
+    const typo = named.card.people[0];
+    expect(typo?.recordings).toBe(1);
+    // Still named: stays.
+    await expect(api.personRemove(id, typo?.handle_key ?? "")).rejects.toMatchObject({ code: "InvalidInput" });
+    await api.speakerDecide(id, 2, null, false);
+    const after = await api.personRemove(id, typo?.handle_key ?? "");
+    expect(after.people).toEqual([]);
+    expect(after.voices.find((v) => v.voice === 2)?.decision).toBeNull();
+    const right = await api.speakerNamePerson(id, 2, "Alex Example");
+    expect(right.existing).toBeNull();
+    expect(right.card.people.map((p) => p.name)).toEqual(["Alex Example"]);
   });
 });
 

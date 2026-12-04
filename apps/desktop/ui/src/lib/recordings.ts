@@ -159,12 +159,51 @@ export const PEOPLE_SHOWN = 3;
 /** Under the name field: what adding a person does. */
 export const PERSON_ADD_NOTE = "They become a choice on every recording in this case.";
 
-/** The name as it will be kept: spaces trimmed, runs of spaces made one (as the vault does). */
+/** Zero-width non-joiner and joiner: they shape letters in some scripts (Persian), so they stay inside a word. */
+const JOINERS = /^[\u200C\u200D]+|[\u200C\u200D]+$/gu;
+
+/**
+ * The name as it will be kept (as the vault does): spaces trimmed, runs of spaces made one,
+ * invisible format characters dropped (a pasted contact name is often wrapped in direction
+ * isolates, which would make a twin of a name already in the case).
+ */
 export function tidyPersonName(name: string): string {
   return name
     .split(/[\s\p{Cc}]+/u)
+    .map((w) => w.replace(/(?![\u200C\u200D])\p{Cf}/gu, "").replace(JOINERS, ""))
     .filter((w) => w.length > 0)
     .join(" ");
+}
+
+/**
+ * Words that label a person (the same lists as `case_assistant::labels`, kept equal by a test).
+ * A label typed as a name would print as the speaker in exhibits and make Ask and Patterns drop
+ * every line about that person.
+ */
+export const LABEL_WORDS = [
+  "liar", "liars", "unfit", "crazy", "insane", "psycho", "psychotic", "toxic", "deadbeat", "deadbeats",
+  "unstable", "controlling", "dangerous", "evil", "monster", "unhinged", "deranged", "irresponsible",
+  "negligent", "hostile", "violent", "bully", "bullies", "bullied", "bullying",
+];
+export const LABEL_STEMS = [
+  "abus", "harass", "neglect", "alienat", "gaslight", "narcissis", "manipulat", "psychopath", "sociopath", "stalker", "aggress",
+];
+export const LABEL_PHRASES = ["bad parent", "bad mother", "bad father", "bad mom", "bad dad"];
+/** Her words when a typed name is a label. */
+export const NAME_IS_A_LABEL = "Type their name, not a description of them. For example, Alex Example.";
+
+/** True when a typed name is a label instead of a name ("Narcissist", "My abusive ex"). */
+export function nameLabelsAPerson(name: string): boolean {
+  const words = name
+    .replace(/['‘’`]/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .toLowerCase()
+    .trim()
+    .split(/\s+/u)
+    .filter((w) => w.length > 0);
+  if (words.some((w) => LABEL_WORDS.includes(w) || LABEL_STEMS.some((s) => w.startsWith(s)))) return true;
+  const padded = ` ${words.join(" ")} `;
+  return LABEL_PHRASES.some((p) => padded.includes(` ${p} `));
 }
 
 /** Why a typed name cannot be used, in her words (the vault's own words), or null. */
@@ -186,6 +225,7 @@ export function personNameProblem(name: string): string | null {
   ) {
     return "Type the person's name, for example Alex Example.";
   }
+  if (nameLabelsAPerson(tidy)) return NAME_IS_A_LABEL;
   return null;
 }
 
@@ -198,6 +238,35 @@ export function samePersonName(a: string, b: string): boolean {
 /** Someone already in the case with this name (never make a twin). */
 export function personNamed(people: PersonChoice[], name: string): PersonChoice | null {
   return people.find((p) => samePersonName(p.name, name)) ?? null;
+}
+
+/**
+ * Someone already in the case whose name shares a whole word with the typed name ("Alex" and
+ * "Alex Example", "Alex Exmaple" and "Alex Example"), when no one has exactly that name: the
+ * card asks "Is this Alex Example?" above Add, and Add stays.
+ */
+export function nearPerson(people: PersonChoice[], name: string): PersonChoice | null {
+  if (personNamed(people, name)) return null;
+  const words = (n: string) => tidyPersonName(n).toLowerCase().split(" ").filter((w) => [...w].length >= 2);
+  const typed = new Set(words(name));
+  if (typed.size === 0) return null;
+  return people.find((p) => words(p.name).some((w) => typed.has(w))) ?? null;
+}
+
+/**
+ * A person's button: their name, with "(you typed)" or "(messages)" when a person she typed and
+ * a person from her messages have the same name (never merged), so the two can be told apart.
+ */
+export function personButtonLabel(p: PersonChoice, people: PersonChoice[]): string {
+  const twin = people.some((o) => o.handle_key !== p.handle_key && !!o.typed !== !!p.typed && samePersonName(o.name, p.name));
+  if (!twin) return p.name;
+  return `${p.name} ${p.typed ? "(you typed)" : "(messages)"}`;
+}
+
+/** Under "Fix the name": what a new name changes. */
+export function fixNameNote(recordings: number): string {
+  const n = Math.max(1, recordings);
+  return `The new name shows on ${n === 1 ? "1 recording" : `all ${formatCount(n)} recordings`} with this person, and in exhibits you make from now on.`;
 }
 
 /**

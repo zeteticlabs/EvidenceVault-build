@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
+import { useApp } from "../context.ts";
 import type { FoundRecording, RecordingSummary, SourceRecordings } from "../ipc-types.ts";
 import { formatDateTime } from "../lib/format.ts";
 import {
@@ -15,8 +16,10 @@ import {
   VOICE_MEMOS_UNREADABLE,
   formatLength,
   listedNotInBackup,
+  namesNeededLine,
 } from "../lib/recordings.ts";
 import { clearJob, useJob } from "../state/jobs.ts";
+import { openRecording } from "../state/recordingNav.ts";
 import { Details } from "./Fold.tsx";
 import { MicIcon } from "./RecordingPlayer.tsx";
 import { AddRecordingsJob, ListenJob } from "./RecordingJobs.tsx";
@@ -95,6 +98,23 @@ export function RecordingsCard() {
   // "Listen to them now" from the add card's after state: the recordings it added.
   const added = add?.done?.added ?? [];
   const showListen = listen !== null || toListen !== null;
+  // Recordings whose voices still need her: the count stays on step 1 until none is left, so
+  // coming back from one recording always shows the next step.
+  const { go } = useApp();
+  const [pending, setPending] = useState<string[]>([]);
+  useEffect(() => {
+    if (showListen) return;
+    let live = true;
+    void api
+      .speakersPending()
+      .then((cards) => {
+        if (live) setPending(cards.map((c) => c.recording.id));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [showListen]);
 
   return (
     <RecordingsCardView onAddFiles={() => void addFiles()} onAddFolder={() => void addFolder()} over={over}>
@@ -109,6 +129,14 @@ export function RecordingsCard() {
             clearJob("recordingsAdd");
           } : undefined}
         />
+      )}
+      {!showListen && pending.length > 0 && (
+        <p className="rec-names-needed" role="status">
+          <strong>{namesNeededLine(pending.length)}</strong>{" "}
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => pending[0] && openRecording(go, "import", pending[0])}>
+            Who is speaking?
+          </button>
+        </p>
       )}
       {showListen && (
         <ListenJob

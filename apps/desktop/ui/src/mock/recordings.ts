@@ -392,8 +392,11 @@ export function createMockRecordings(opts: {
           .filter((h) => h.display_name && !h.key.includes("@s.whatsapp.net"))
           .map((h) => ({ handle_key: h.key, name: h.display_name ?? h.raw, messages: counts.get(h.key) ?? 0, typed: false }))
           .sort((a, b) => b.messages - a.messages);
-    return [...[...typed()].sort((a, b) => a.name.localeCompare(b.name)), ...handles];
+    return [...[...typed()].sort((a, b) => a.name.localeCompare(b.name)), ...handles].map((p) => ({ ...p, recordings: onRecordings(p.handle_key) }));
   };
+  /** On how many recordings a voice is decided as this person. */
+  const onRecordings = (key: string): number =>
+    list().filter((r) => [...r.decisions.values()].some((d) => typeof d.choice === "object" && "Person" in d.choice && d.choice.Person.handle_key === key)).length;
   const viewOf = (c: SpeakerChoiceInput): SpeakerChoiceView => {
     if (c === "Me" || c === "NotSure") return c;
     if ("Person" in c) {
@@ -667,6 +670,17 @@ export function createMockRecordings(opts: {
       changed();
       return { card: card(r), existing: null };
     },
+    async person_remove({ recording_id, handle_key }: Commands["person_remove"]["args"]) {
+      await sleep(80);
+      const r = find(recording_id);
+      const l = typed();
+      const i = l.findIndex((x) => x.handle_key === handle_key);
+      if (i < 0) throw apiErr("InvalidInput", "This name comes from your messages, so it stays in your case.");
+      if (onRecordings(handle_key) > 0) throw apiErr("InvalidInput", `${l[i]?.name ?? "They"} is named on a recording, so they stay in this case.`);
+      l.splice(i, 1);
+      changed();
+      return card(r);
+    },
     async person_rename({ handle_key, name }: Commands["person_rename"]["args"]) {
       await sleep(100);
       const p = typed().find((x) => x.handle_key === handle_key);
@@ -674,7 +688,12 @@ export function createMockRecordings(opts: {
       const problem = personNameProblem(name);
       if (problem) throw apiErr("InvalidInput", problem);
       const other = people().find((x) => x.handle_key !== handle_key && samePersonName(x.name, name));
-      if (other) throw apiErr("InvalidInput", `${other.name} is already in this case.`);
+      if (other) {
+        const next = other.typed
+          ? `To use ${other.name} for this voice, press Change and choose ${other.name} instead.`
+          : `That ${other.name} is from your messages. To use them for this voice, press Change and choose ${other.name} instead.`;
+        throw apiErr("InvalidInput", `${other.name} is already in this case. ${next}`);
+      }
       p.name = tidyPersonName(name);
       for (const r of list()) {
         for (const d of r.decisions.values()) {

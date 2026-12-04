@@ -71,9 +71,49 @@ pub fn labels_a_person(words: &str) -> bool {
         .any(|p| padded.contains(&format!(" {p} ")))
 }
 
+/// True when a name she typed for a person is a label instead ("Narcissist", "My abusive ex").
+/// A typed name is printed as the speaker in exhibits and is part of every Ask line and
+/// Patterns note about that person, where a label would make the line be dropped; the window
+/// refuses it with [`NAME_IS_A_LABEL`].
+pub fn name_labels_a_person(name: &str) -> bool {
+    let words: String = name
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '‘' | '’' | '`'))
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .flat_map(char::to_lowercase)
+        .collect();
+    labels_a_person(&words.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Her words when a typed name is a label.
+pub const NAME_IS_A_LABEL: &str =
+    "Type their name, not a description of them. For example, Alex Example.";
+
 #[cfg(test)]
 mod tests {
-    use super::labels_a_person;
+    use super::{labels_a_person, name_labels_a_person};
+
+    #[test]
+    fn a_label_is_not_a_name() {
+        for s in [
+            "Narcissist",
+            "Abuser",
+            "My abusive ex",
+            "the DEADBEAT",
+            "bad dad",
+        ] {
+            assert!(name_labels_a_person(s), "{s}");
+        }
+        for s in [
+            "Alex Example",
+            "Jordan Sample",
+            "Coach Taylor",
+            "O'Brien",
+            "",
+        ] {
+            assert!(!name_labels_a_person(s), "{s}");
+        }
+    }
 
     #[test]
     fn labels_are_caught_in_every_form() {

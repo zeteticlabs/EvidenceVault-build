@@ -189,7 +189,8 @@
 }
 
 .voice-person-row,
-.voice-person-more {
+.voice-person-more,
+.voice-person-near {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -213,6 +214,12 @@
 .voice-person p,
 .voice-person-error {
   margin: 0;
+}
+
+/* "Is this Alex Example?": a near match asked about above Add. */
+.voice-person-near > span:first-child {
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .speaker-done {
@@ -388,4 +395,13 @@
   .voice-row {
     transition: none !important;
   }
+}
+
+/* Step 1: "Who is speaking? 2 recordings need you" while any recording still needs her. */
+.rec-names-needed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
 }

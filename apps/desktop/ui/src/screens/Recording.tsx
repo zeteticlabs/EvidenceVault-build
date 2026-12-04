@@ -149,6 +149,9 @@ export function RecordingScreen() {
               tz={tz}
               player={player}
               onCard={(c: SpeakerCard) => {
+                // The choice that completes the card keeps it open (Undo, "Fix the name" and the
+                // "Done" line stay) until she presses "Show the transcript with these names".
+                if (c.all_decided && !card.all_decided) setChangingVoices(true);
                 // Her choice shows at once on every turn: the turns come back with the names.
                 setDetail({ ...detail, speakers: c, summary: c.recording });
                 void load();

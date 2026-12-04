@@ -2,11 +2,14 @@
  * "Who is speaking?" (docs/RECORDINGS.md section 1.4): one card per recording, one row per voice
  * with a short clip, how much it speaks, and four choices: Me, a person in the case, Someone
  * else, Not sure. "A person in the case..." always offers a name field (a case with recordings
- * but no messages from the other parent has nobody to pick yet): "Add Alex Example" puts her in
- * the case for every later card, someone already in the case is offered instead of a twin, and
- * a typed name can be fixed ("Fix the name"). A suggestion from earlier choices ("Looks like you. Right?") is never chosen
- * for her: its Yes stays "Play to check" until that voice's clip has played in this card. Every
- * choice has Undo until she leaves the card, and can be changed later on the recording's page.
+ * but no messages from the other parent has nobody to pick yet): "Add Alex Example" puts them in
+ * the case for every later card, someone already in the case is offered instead of a twin (and
+ * a name sharing a word with theirs is asked about: "Is this Alex Example?"), and a typed name
+ * can be fixed ("Fix the name", which says how many recordings it changes). Undo right after
+ * "Add" also takes the person out again when nothing else names them, so a misspelled name is
+ * not left on every card. A suggestion from earlier choices ("Looks like you. Right?") is never
+ * chosen for her: its Yes stays "Play to check" until that voice's clip has played in this card.
+ * Every choice has Undo until she leaves the card, and can be changed later on the recording's page.
  */
 import { useEffect, useId, useState } from "react";
 import { api } from "../api.ts";
@@ -17,7 +20,10 @@ import {
   NOT_HER_VOICE_LINE,
   PERSON_ADD_NOTE,
   addPersonLabel,
+  fixNameNote,
+  nearPerson,
   peopleOnCard,
+  personButtonLabel,
   personNameProblem,
   personNamed,
   tidyPersonName,
@@ -81,6 +87,8 @@ export function SpeakerCardView(props: SpeakerCardProps) {
   const [naming, setNaming] = useState<{ voice: number; name: string } | null>(null);
   const [adding, setAdding] = useState<NameDraft | null>(() => (props.initialAdding ? { ...props.initialAdding, error: null } : null));
   const [fixing, setFixing] = useState<NameDraft | null>(() => (props.initialFixing ? { ...props.initialFixing, error: null } : null));
+  /** Voices decided by "Add <name>" on this card, with the person it added (Undo takes them out again). */
+  const [added, setAdded] = useState<ReadonlyMap<number, string>>(new Map());
 
   useEffect(() => {
     if (!player) return;
@@ -148,12 +156,47 @@ export function SpeakerCardView(props: SpeakerCardProps) {
         props.onCard(r.card);
         setAdding({ voice: v.voice, name: r.existing.name, error: null });
       } else {
+        const d = r.card.voices.find((x) => x.voice === v.voice)?.decision ?? null;
+        const key = d !== null && typeof d === "object" && "Person" in d ? d.Person.handle_key : null;
+        if (key) setAdded((m) => new Map(m).set(v.voice, key));
         chosen(v, r.card, false);
       }
     } catch (e) {
       const err = e as ApiError;
       if (err.code === "InvalidInput") setAdding({ voice: v.voice, name: typed, error: err.message });
       else setError(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /**
+   * Undo: what the voice had before. After "Add <name>" it also takes the person out of the case
+   * again when nothing else names them (another voice may have picked them since: then they stay).
+   */
+  const undoVoice = async (v: VoiceView) => {
+    const prev = undo.get(v.voice) ?? null;
+    const key = added.get(v.voice) ?? null;
+    setBusy(v.voice);
+    setError(null);
+    try {
+      let next = await api.speakerDecide(card.recording.id, v.voice, prev ? choiceInput(prev) : null, false);
+      if (key) {
+        try {
+          next = await api.personRemove(card.recording.id, key);
+        } catch {
+          // Still named on a recording: the person stays, which is right.
+        }
+        setAdded((m) => {
+          const n = new Map(m);
+          n.delete(v.voice);
+          return n;
+        });
+        if (fixing?.voice === v.voice) setFixing(null);
+      }
+      chosen(v, next, true);
+    } catch (e) {
+      setError(e as ApiError);
     } finally {
       setBusy(null);
     }
@@ -231,10 +274,7 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                       type="button"
                       className="btn btn-link btn-sm"
                       disabled={isBusy}
-                      onClick={() => {
-                        const prev = undo.get(v.voice) ?? null;
-                        void decide(v, prev ? choiceInput(prev) : null, false, true);
-                      }}
+                      onClick={() => void undoVoice(v)}
                     >
                       Undo<span className="sr-only"> for Voice {v.voice}</span>
                     </button>
@@ -298,7 +338,20 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                         {fixing.error}
                       </p>
                     )}
-                    <p className="meta">The new name shows on every recording and in exhibits you make from now on.</p>
+                    <p className="meta">{fixNameNote(p.recordings ?? 1)}</p>
+                    <p className="meta">
+                      Is this voice someone else?{" "}
+                      <button
+                        type="button"
+                        className="btn btn-link btn-sm"
+                        onClick={() => {
+                          setFixing(null);
+                          setChanging((s) => new Set(s).add(v.voice));
+                        }}
+                      >
+                        Choose who it is instead
+                      </button>
+                    </p>
                   </form>
                 );
               })()}
@@ -360,7 +413,7 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                   </button>
                   {first.map((p) => (
                     <button key={p.handle_key} type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void decide(v, { Person: { handle_key: p.handle_key } }, false)}>
-                      {p.name}
+                      {personButtonLabel(p, card.people)}
                     </button>
                   ))}
                   <button
@@ -385,6 +438,7 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                 const fieldId = `add-name-${titleId}-${v.voice}`;
                 const errId = `add-err-${titleId}-${v.voice}`;
                 const same = personNamed(card.people, adding.name);
+                const near = nearPerson(card.people, adding.name);
                 return (
                   <form
                     id={`add-${titleId}-${v.voice}`}
@@ -425,6 +479,14 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                       <p className="meta" role="status">
                         {same.name} is already in your case.
                       </p>
+                    ) : near ? (
+                      <p className="voice-person-near" role="status">
+                        <span>Is this {personButtonLabel(near, card.people)}?</span>{" "}
+                        <button type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void decide(v, { Person: { handle_key: near.handle_key } }, false)}>
+                          Use {near.name}
+                        </button>{" "}
+                        <span className="meta">If not, press Add.</span>
+                      </p>
                     ) : (
                       <p className="meta">{PERSON_ADD_NOTE}</p>
                     )}
@@ -433,7 +495,7 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                         <span className="meta">Or choose:</span>
                         {more.map((p) => (
                           <button key={p.handle_key} type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void decide(v, { Person: { handle_key: p.handle_key } }, false)}>
-                            {p.name}
+                            {personButtonLabel(p, card.people)}
                           </button>
                         ))}
                       </div>

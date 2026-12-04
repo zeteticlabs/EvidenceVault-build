@@ -285,8 +285,12 @@ The full contract is `docs/RECORDINGS.md`; this is the crate-level summary.
   name; every reader of speaker names uses it), `check_person_name` / `PersonNameProblem::words`
   (empty, over `PERSON_NAME_MAX_CHARS` = 80, "Me", words the app uses for voices), and
   `same_person_name` (no twin of anyone already in the case). `SpeakerChoice::Person {
-  handle_key }` takes either kind of key. `verify()` replays both events and reports
-  `case_people_checked` and `case_people_mismatched` (part of `is_ok()`).
+  handle_key }` takes either kind of key (found by table, never by key shape).
+  `remove_case_person(key)` (audited `case_person_removed`; refused while a decision or voice
+  print names them), `is_case_person(key)`, `person_recording_counts()`,
+  `case_people_history() -> key -> Vec<NameSince>`. `verify()` replays all three events and
+  reports `case_people_checked` and `case_people_mismatched` (part of `is_ok()`).
+  case-assistant `name_labels_a_person(name)` / `NAME_IS_A_LABEL`: a label is refused as a name.
 - ingest-recordings (new crate): `find_voice_memos(&Backup, work_dir, tz) -> VoiceMemosFound`
   (CloudRecordings.db rows, with the ones listed but not in the backup counted apart),
   `extract_voice_memo(...)`, `scan_paths(paths) -> (Vec<CandidateFile>, Vec<SkippedPath>)` (at
@@ -300,15 +304,16 @@ The full contract is `docs/RECORDINGS.md`; this is the crate-level summary.
   pure `speakers::{split_turns, join_turns, build_separation, match_voices, clips_for}`;
   `decode_window_reader(reader, ext, start_ms, len_ms, cancel)` (one playback window from a
   reader), `probe_codec`, `wav_bytes` (16 kHz mono 16-bit).
-- export-engine: `RecordingExhibit { recording, turns, person_names, source_words,
+- export-engine: `RecordingExhibit { recording, turns, person_names, typed_people, source_words,
   source_record_id, source_paths, audio_file_in_exhibit, separation_ids }` in
   `ExhibitExtras.recordings`; the PDF prints each recording's labelled turns with
   `RECORDING_EXHIBIT_LINE`; custody JSON `format_version` 4 lists recordings (never voice-print
   numbers); the audio is copied to `recordings/R-<n> <name>` and listed in `SHA256SUMS.txt`.
 - desktop: commands `source_recordings`, `recordings_add`, `recordings_list`, `recording_get`,
   `recording_set_time`, `recording_playback`, `recording_audio`, `recordings_listen`,
-  `speakers_pending`, `speaker_card`, `speaker_decide`, `speaker_name_person`, `person_rename`
-  (RECORDINGS.md section 6.2 and its 2026-12-03 "A person in the case" change); jobs
+  `speakers_pending`, `speaker_card`, `speaker_decide`, `speaker_name_person`, `person_rename`,
+  `person_remove` (RECORDINGS.md section 6.2 and its 2026-12-03 "A person in the case" changes;
+  `PersonChoice` has `typed` and `recordings`); jobs
   `RecordingsAdd` and `RecordingsListen`; Voice Memos come in through `import_start`
   (`ImportSelection.recordings`, `ImportDone.recordings`); the overnight run listens to
   recordings as `recording:<id>` units after the voice notes.

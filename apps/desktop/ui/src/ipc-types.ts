@@ -1533,6 +1533,8 @@ export interface PersonChoice {
   messages: number;
   /** True for a person she named by typing ("A person in the case..."); her name can be fixed. They come first. */
   typed?: boolean;
+  /** On how many recordings a voice is decided as this person ("Fix the name" says how many a new name changes). */
+  recordings?: number;
 }
 
 /** Rust: `desktop::recordings::NamedPerson`: what typing a name on "Who is speaking?" did. */
@@ -1771,6 +1773,8 @@ export interface Commands {
   speaker_name_person: { args: { recording_id: string; voice: number; name: string }; result: NamedPerson };
   /** Fixes the name of a person she named herself (audited). */
   person_rename: { args: { handle_key: string; name: string }; result: PersonChoice };
+  /** Undo right after "Add <name>": takes the person she just added out of the case when nothing names them (audited). */
+  person_remove: { args: { recording_id: string; handle_key: string }; result: SpeakerCard };
 }
 
 /** Event `close-requested`: the words for the close guard's card. */

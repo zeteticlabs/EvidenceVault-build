@@ -10,8 +10,8 @@ use chrono_tz::Tz;
 use serde::Serialize;
 use serde_json::{Value, json};
 use vault_core::{
-    LabelledTurn, Recording, RecordingOrigin, RecordingTurns, SeparationIds, SpeakerChoice,
-    SpeakerDecision, time_source_words,
+    LabelledTurn, NameSince, Recording, RecordingOrigin, RecordingTurns, SeparationIds,
+    SpeakerChoice, SpeakerDecision, time_source_words,
 };
 
 /// Printed above every recording's transcript.
@@ -38,6 +38,10 @@ pub struct RecordingExhibit {
     pub turns: Option<RecordingTurns>,
     /// Display names of the people in the case, by handle key.
     pub person_names: BTreeMap<String, String>,
+    /// The people she named herself by typing (`Vault::case_people_history`): every name each
+    /// one had, oldest first. A voice decided before a rename prints the name she confirmed
+    /// then; the custody record carries the whole history.
+    pub typed_people: BTreeMap<String, Vec<NameSince>>,
     /// "Voice Memos in the iPhone backup of <device>" or "File added: <name>".
     pub source_words: String,
     pub source_record_id: String,
@@ -132,6 +136,19 @@ fn voice_label(d: Option<&SpeakerDecision>, names: &BTreeMap<String, String>) ->
     }
 }
 
+/// The key of the person she named herself that a decision names, if any.
+fn typed_key<'a>(
+    d: &'a SpeakerDecision,
+    typed: &BTreeMap<String, Vec<NameSince>>,
+) -> Option<&'a str> {
+    match &d.choice {
+        SpeakerChoice::Person { handle_key } if typed.contains_key(handle_key) => {
+            Some(handle_key.as_str())
+        }
+        _ => None,
+    }
+}
+
 /// Voices in order of first appearance with their decision.
 fn voices(turns: &[LabelledTurn]) -> Vec<(u32, Option<&SpeakerDecision>)> {
     let mut seen = BTreeSet::new();
@@ -142,8 +159,32 @@ fn voices(turns: &[LabelledTurn]) -> Vec<(u32, Option<&SpeakerDecision>)> {
         .collect()
 }
 
-/// "Voice 1: Alex Example (confirmed by the case owner on March 20, 2025)", one per voice.
-pub fn speaker_key(rt: &RecordingTurns, names: &BTreeMap<String, String>, tz: Tz) -> Vec<String> {
+/// For a voice decided as a person she named herself and renamed since: the name she
+/// confirmed then, and when the name was last changed after that.
+fn name_then(
+    d: &SpeakerDecision,
+    typed: &BTreeMap<String, Vec<NameSince>>,
+) -> Option<(String, DateTime<Utc>)> {
+    let SpeakerChoice::Person { handle_key } = &d.choice else {
+        return None;
+    };
+    let history = typed.get(handle_key)?;
+    let then = history.iter().rev().find(|n| n.from_utc <= d.decided_utc)?;
+    let now = history.last()?;
+    (now.name != then.name && now.from_utc > d.decided_utc)
+        .then(|| (then.name.clone(), now.from_utc))
+}
+
+/// "Voice 1: Alex Example (confirmed by the case owner on March 20, 2025)", one per voice. A
+/// person she named herself and renamed after the decision also shows the name she confirmed:
+/// "(confirmed by the case owner on March 20, 2025 as Alex Exmaple; name corrected on
+/// December 3, 2026)".
+pub fn speaker_key(
+    rt: &RecordingTurns,
+    names: &BTreeMap<String, String>,
+    typed: &BTreeMap<String, Vec<NameSince>>,
+    tz: Tz,
+) -> Vec<String> {
     if !rt.separated {
         return Vec::new();
     }
@@ -156,8 +197,11 @@ pub fn speaker_key(rt: &RecordingTurns, names: &BTreeMap<String, String>, tz: Tz
                 } else {
                     "confirmed"
                 };
+                let renamed = name_then(d, typed)
+                    .map(|(then, at)| format!(" as {then}; name corrected on {}", day(at, tz)))
+                    .unwrap_or_default();
                 format!(
-                    "Voice {v}: {name} ({how} by the case owner on {})",
+                    "Voice {v}: {name} ({how} by the case owner on {}{renamed})",
                     day(d.decided_utc, tz)
                 )
             }
@@ -250,7 +294,7 @@ pub fn recording_view(r: &RecordingExhibit, n: usize, tz: Tz) -> RecordingView {
                 .collect();
             (
                 rt.transcript.notice(),
-                speaker_key(rt, &r.person_names, tz),
+                speaker_key(rt, &r.person_names, &r.typed_people, tz),
                 rt.stale.then(|| STALE_SPEAKERS_LINE.to_string()),
                 lines,
             )
@@ -298,11 +342,16 @@ pub fn recording_custody_json(r: &RecordingExhibit) -> Value {
                     "decided_utc": d.map(|d| d.decided_utc),
                     "via_suggestion": d.map(|d| d.via_suggestion),
                     // A person she named by typing on "Who is speaking?" (not a name from
-                    // her messages).
-                    "name_typed_by_case_owner": d.map(|d| matches!(
-                        &d.choice,
-                        SpeakerChoice::Person { handle_key } if vault_core::is_case_person_key(handle_key)
-                    )),
+                    // her messages): by the vault's table, never by the key's shape.
+                    "name_typed_by_case_owner": d.map(|d| typed_key(d, &r.typed_people).is_some()),
+                    // Every name that person had and from when (a rename changes the name on
+                    // every recording; the audit log has the same events).
+                    "name_history": d.and_then(|d| typed_key(d, &r.typed_people)).map(|k| {
+                        r.typed_people[k]
+                            .iter()
+                            .map(|n| json!({ "name": n.name, "from_utc": n.from_utc }))
+                            .collect::<Vec<_>>()
+                    }),
                 })
             })
             .collect();

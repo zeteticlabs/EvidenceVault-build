@@ -126,8 +126,8 @@ review, and at the top of the recording's page. One card per recording:
   speaks ("speaks for 18 min"), and four choices: **Me**, **<the person in the case>**
   (one button per person she named herself, then per person the case holds messages with, the
   most messages first, at most 3, then **"A person in the case..."**, always shown: a name
-  field, "Add <name>", and the other people in the case; see the 2026-12-03 change "A person in
-  the case"), **Someone else** (optional name field), **Not sure**.
+  field, "Add <name>", and the other people in the case; see the 2026-12-03 changes "A person in
+  the case" and its review fixes), **Someone else** (optional name field), **Not sure**.
 - A suggestion from earlier confirmations (section 4.6) shows as "Looks like you. Right?" or
   "Looks like Alex Example. Right?" with **Yes** and **No** (shows the four choices). Never
   pre-selected without her tap. Because a suggestion is a machine guess that ends up in an
@@ -1025,6 +1025,7 @@ Changed existing types (`types.rs` unless noted):
 | `speaker_decide` | `{ recording_id, voice, choice: SpeakerChoiceInput \| null, via_suggestion }` | `SpeakerCard` | null undoes |
 | `speaker_name_person` | `{ recording_id, voice, name }` | `NamedPerson` | "A person in the case...": adds the typed person and decides the voice (2026-12-03 change) |
 | `person_rename` | `{ handle_key, name }` | `PersonChoice` | fixes a typed person's name (2026-12-03 change) |
+| `person_remove` | `{ recording_id, handle_key }` | `SpeakerCard` | Undo right after "Add <name>": takes the unused typed person out again (2026-12-03 review fixes) |
 
 All return `{code, message}` errors as today; codes: `not_found`, `too_long`,
 `speakers_missing`, `model_missing`, `unsupported_audio`, `decode`, `busy`, `locked`.
@@ -1306,3 +1307,51 @@ section 0's limits).
     and dropped for hers, `verify()` red after the name is changed); vitest "A person in the
     case..." (words, buttons, the field, "Use ...", "Fix the name", the mock backend). Mock:
     `&people=none` hides the message people.
+
+- 2026-12-03 ("A person in the case", review fixes; BACKEND and UI together). Supersedes "the
+  person stays in the case" above.
+  - **Undo after Add (1.4).** Undo of a voice decided by "Add <name>" on the same card undoes the
+    voice, then calls `person_remove`, which takes the person out of the case when no speaker
+    decision or voice print names them (a misspelled name is not left on every card). Vault
+    `remove_case_person(key)` audits `case_person_removed {key, name}` (refused while named:
+    "<name> is named on a recording, so they stay in this case."); `verify()` replays it, so a
+    removed person put back behind the vault's back is a `case_people_mismatched` key.
+  - **Near names (1.4, UI only).** A typed name sharing a whole word with someone in the case
+    ("Alex" and "Alex Example") shows "Is this Alex Example? [Use Alex Example] If not, press
+    Add." Add stays; the vault's twin rule stays exact.
+  - **Same name twice (1.4).** A typed person and a message person with the same name are never
+    merged; their buttons read "Alex Example (you typed)" and "Alex Example (messages)". A
+    rename refused because the name is taken says what to do next ("That Alex Example is from
+    your messages. To use them for this voice, press Change and choose Alex Example instead.").
+  - **Fix the name says what it changes (1.4).** `PersonChoice.recordings: u64`
+    (`#[serde(default)]`; `Vault::person_recording_counts`). The form says "The new name shows
+    on all 3 recordings with this person, and in exhibits you make from now on." and offers "Is
+    this voice someone else? Choose who it is instead" (opens the choices: reassigning one voice
+    never goes through a rename).
+  - **Renames in exhibits (5.3).** `Vault::case_people_history() -> key -> Vec<NameSince {name,
+    from_utc}>` (replayed from the audit log). `RecordingExhibit.typed_people` carries it. A
+    voice decided before a rename prints the name she confirmed: "Voice 2: Alex Example
+    (confirmed by the case owner on March 20, 2025 as Alex Exmaple; name corrected on December
+    3, 2026)". Custody JSON: each voice gains `name_history: [{name, from_utc}]` (typed people;
+    `null` otherwise), and `name_typed_by_case_owner` is decided by the `case_people` table.
+  - **No label as a name (1.4).** `speaker_name_person` and `person_rename` refuse a name that
+    `case_assistant::name_labels_a_person` finds ("Narcissist", "My abusive ex"): "Type their
+    name, not a description of them. For example, Alex Example." (`NAME_IS_A_LABEL`). The UI
+    mirrors the lists (`LABEL_WORDS`, `LABEL_STEMS`, `LABEL_PHRASES`; a vitest keeps them equal
+    to `labels.rs`).
+  - **Invisible characters.** `tidy_person_name` / `tidyPersonName` drop Unicode format
+    characters (category Cf: zero-width spaces, direction marks and isolates, BOM, soft hyphen);
+    zero-width joiner and non-joiner stay inside a word (Persian) and go at its edges.
+  - **People by table, not by key shape.** `decide_speaker` accepts a key found in `handles` or
+    `case_people` (a message handle's raw address can start with `person-`);
+    `Vault::is_case_person(key)` decides what is hers to rename or remove.
+  - **Pages.** The recording page keeps "Who is speaking?" open after the choice that completes
+    it (Undo, "Fix the name", the Done line) until "Show the transcript with these names". Step 1
+    keeps "Who is speaking? N recordings need you" with a "Who is speaking?" button while any
+    recording still needs her.
+  - Tests: vault-core `tests_people.rs` (undo then remove, audited, tamper after remove;
+    invisible characters; name history; a `person-...` handle stays a handle; rename refusal's
+    next step); export-engine `a_renamed_typed_person_shows_the_name_she_confirmed`; desktop
+    `a_recordings_only_case_names_a_person_by_typing` (labels refused, Undo after Add removes,
+    custody `name_history`, PDF "as Alex Exmaple; name corrected on"); case-assistant
+    `a_label_is_not_a_name`; vitest "A person in the case…: after the first review".

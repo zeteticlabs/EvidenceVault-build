@@ -77,6 +77,7 @@ const COMMANDS: &[&str] = &[
     "recording_audio",
     "speaker_name_person",
     "person_rename",
+    "person_remove",
 ];
 
 fn main() {

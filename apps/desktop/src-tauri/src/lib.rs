@@ -287,6 +287,7 @@ pub fn run() {
             recordings::recording_audio,
             recordings::speaker_name_person,
             recordings::person_rename,
+            recordings::person_remove,
         ])
         .build(tauri::generate_context!());
     let app = match app {

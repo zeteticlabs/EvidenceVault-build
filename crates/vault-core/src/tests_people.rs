@@ -316,3 +316,146 @@ fn schema_6_upgrade_does_not_hide_earlier_tampering() {
     assert_eq!(d["pre_upgrade_digest_matched"], false);
     assert!(!v.verify().expect("verify").is_ok());
 }
+
+#[test]
+fn undo_after_add_removes_an_unused_person_and_is_audited() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (mut v, kitchen, _) = recordings_only(root.path());
+    listen(&mut v, &kitchen, "Can you take them Friday?");
+    let typo = v.add_case_person("Alex Exmaple").expect("add");
+    let choice = SpeakerChoice::Person {
+        handle_key: typo.key.clone(),
+    };
+    v.decide_speaker(&kitchen, 2, Some(choice), false)
+        .expect("decide");
+    assert_eq!(
+        v.person_recording_counts()
+            .expect("counts")
+            .get(&typo.key)
+            .copied(),
+        Some(1)
+    );
+    // Still named on a recording: stays.
+    assert!(matches!(
+        v.remove_case_person(&typo.key),
+        Err(VaultError::InvalidInput(_))
+    ));
+    v.decide_speaker(&kitchen, 2, None, false).expect("undo");
+    v.remove_case_person(&typo.key).expect("remove");
+    assert!(v.case_people().expect("people").is_empty());
+    let last = v.audit_log().expect("audit").pop().expect("event");
+    assert_eq!(last.action, "case_person_removed");
+    assert!(last.detail_json.contains("Alex Exmaple"));
+    assert!(matches!(
+        v.remove_case_person(&typo.key),
+        Err(VaultError::NotFound(_))
+    ));
+    let report = v.verify().expect("verify");
+    assert!(report.is_ok(), "{report:?}");
+    // The right name can be added after.
+    v.add_case_person("Alex Example").expect("right name");
+    assert!(v.verify().expect("verify").is_ok());
+
+    // A removed person put back behind the vault's back is caught.
+    v.conn()
+        .execute(
+            "INSERT INTO case_people (key, name, added_utc)
+             VALUES (?1, 'Alex Exmaple', '2025-03-20T00:00:00.000000000Z')",
+            [&typo.key],
+        )
+        .expect("tamper");
+    assert_people_mismatch(&v, &typo.key);
+}
+
+#[test]
+fn invisible_characters_do_not_make_a_twin() {
+    assert_eq!(
+        tidy_person_name("\u{2068}Alex Example\u{2069}"),
+        "Alex Example"
+    );
+    assert_eq!(
+        tidy_person_name("\u{202E}Alex\u{200B} \u{FEFF}Example"),
+        "Alex Example"
+    );
+    // A joiner inside a word stays (it shapes letters in Persian); at an edge it goes.
+    assert_eq!(
+        tidy_person_name("\u{200C}ab\u{200C}cd\u{200C}"),
+        "ab\u{200C}cd"
+    );
+    assert_eq!(
+        check_person_name("\u{200B}\u{2068}\u{2069}"),
+        Err(PersonNameProblem::Empty)
+    );
+    let root = tempfile::tempdir().expect("tempdir");
+    let (mut v, _, _) = recordings_only(root.path());
+    let alex = v.add_case_person("Alex Example").expect("add");
+    assert!(matches!(
+        v.add_case_person("\u{2068}Alex Example\u{2069}"),
+        Err(VaultError::InvalidInput(_))
+    ));
+    assert_eq!(v.case_people().expect("people"), vec![alex]);
+}
+
+#[test]
+fn name_history_keeps_every_name_she_gave() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (mut v, _, _) = recordings_only(root.path());
+    let p = v.add_case_person("Alex Exmaple").expect("add");
+    v.rename_case_person(&p.key, "Alex Example")
+        .expect("rename");
+    let h = v.case_people_history().expect("history");
+    let names: Vec<&str> = h[&p.key].iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names, vec!["Alex Exmaple", "Alex Example"]);
+    assert!(h[&p.key][0].from_utc <= h[&p.key][1].from_utc);
+}
+
+#[test]
+fn a_message_handle_whose_address_starts_with_person_is_still_a_handle() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (mut v, kitchen, _) = recordings_only(root.path());
+    v.import_extraction(&sample_extraction(&root.path().join("work"), "rec-1"))
+        .expect("import");
+    let record: String = v
+        .conn()
+        .query_row("SELECT first_record_id FROM handles LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .expect("record");
+    v.conn()
+        .execute(
+            "INSERT INTO handles (key, raw, display_name, first_record_id)
+             VALUES ('person-x@example.com', 'person-x@example.com', 'Jordan Sample', ?1)",
+            [&record],
+        )
+        .expect("handle");
+    listen(&mut v, &kitchen, "Can you take them Friday?");
+    v.decide_speaker(
+        &kitchen,
+        2,
+        Some(SpeakerChoice::Person {
+            handle_key: "person-x@example.com".into(),
+        }),
+        false,
+    )
+    .expect("a handle is a person she can pick");
+    assert!(!v.is_case_person("person-x@example.com").expect("is"));
+    assert!(matches!(
+        v.rename_case_person("person-x@example.com", "Jordan"),
+        Err(VaultError::NotFound(_))
+    ));
+    // Renaming her own "Jordan" to the handle's name says where that name comes from.
+    let j = v.add_case_person("Jordan").expect("add");
+    match v.rename_case_person(&j.key, "Jordan Sample") {
+        Err(VaultError::InvalidInput(w)) => {
+            assert!(
+                w.starts_with("Jordan Sample is already in this case."),
+                "{w}"
+            );
+            assert!(
+                w.contains("from your messages") && w.contains("Change"),
+                "{w}"
+            );
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}

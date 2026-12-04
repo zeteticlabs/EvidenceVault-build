@@ -290,6 +290,8 @@ export const api = {
     call("speaker_name_person", { recording_id, voice, name }),
   /** Fixes a typo in the name of a person she named herself. */
   personRename: (handle_key: string, name: string): Promise<PersonChoice> => call("person_rename", { handle_key, name }),
+  /** Undo right after "Add <name>": the unused person leaves the case again (undo the voice first). */
+  personRemove: (recording_id: string, handle_key: string): Promise<SpeakerCard> => call("person_remove", { recording_id, handle_key }),
 
   /** Subscribes to a backend event. */
   async on<E extends EventName>(event: E, cb: (payload: Events[E]) => void): Promise<Unlisten> {

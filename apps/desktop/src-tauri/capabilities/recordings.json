@@ -18,6 +18,7 @@
     "allow-recording-playback",
     "allow-recording-audio",
     "allow-speaker-name-person",
-    "allow-person-rename"
+    "allow-person-rename",
+    "allow-person-remove"
   ]
 }

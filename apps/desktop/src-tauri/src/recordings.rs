@@ -156,6 +156,10 @@ pub struct PersonChoice {
     /// can be fixed with `person_rename`. Such people come first in `SpeakerCard.people`.
     #[serde(default)]
     pub typed: bool,
+    /// On how many recordings a voice is decided as this person ("Fix the name" says how many
+    /// recordings a new name changes).
+    #[serde(default)]
+    pub recordings: u64,
 }
 
 /// `speaker_name_person`: what typing a name on "Who is speaking?" did.
@@ -404,11 +408,23 @@ pub fn build_speaker_card(
 
 // ------------------------------------------------------------------ vault reads
 
+/// A name she typed for a person, tidied, or her words for why it cannot be used: the vault's
+/// own checks, and no label in place of a name ("Narcissist"), which would print as the speaker
+/// in exhibits and make Ask and Patterns drop every line about that person.
+fn typed_name(name: &str) -> ApiResult<String> {
+    let name = vault_core::check_person_name(name).map_err(|p| ApiError::invalid(p.words()))?;
+    if case_assistant::name_labels_a_person(&name) {
+        return Err(ApiError::invalid(case_assistant::NAME_IS_A_LABEL));
+    }
+    Ok(name)
+}
+
 /// Everyone a voice can be: the people she named herself first (by name; few, and she made
 /// them for these recordings), then the people the case holds messages with (most messages
 /// first, then by name).
 fn people_of(vault: &Vault) -> ApiResult<Vec<PersonChoice>> {
     let counts = vault.messages_by_sender()?;
+    let on_recordings = vault.person_recording_counts()?;
     let mut handles: Vec<PersonChoice> = vault
         .handles()?
         .into_iter()
@@ -419,6 +435,7 @@ fn people_of(vault: &Vault) -> ApiResult<Vec<PersonChoice>> {
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| h.raw.clone()),
             messages: counts.get(&h.key).copied().unwrap_or(0),
+            recordings: on_recordings.get(&h.key).copied().unwrap_or(0),
             handle_key: h.key,
             typed: false,
         })
@@ -428,6 +445,7 @@ fn people_of(vault: &Vault) -> ApiResult<Vec<PersonChoice>> {
         .case_people()?
         .into_iter()
         .map(|p| PersonChoice {
+            recordings: on_recordings.get(&p.key).copied().unwrap_or(0),
             handle_key: p.key,
             name: p.name,
             messages: 0,
@@ -626,7 +644,7 @@ impl Core {
         voice: u32,
         name: &str,
     ) -> ApiResult<NamedPerson> {
-        let name = vault_core::check_person_name(name).map_err(|p| ApiError::invalid(p.words()))?;
+        let name = typed_name(name)?;
         self.with_vault_mut(|open| {
             let r = open.vault.recording(recording_id)?;
             if let Some(existing) = people_of(&open.vault)?
@@ -668,20 +686,45 @@ impl Core {
     /// `person_rename(handle_key, name)`: fixes a typo in the name of a person she named
     /// herself (audited by the vault). A name from her messages cannot be changed here.
     pub fn person_rename(&self, handle_key: &str, name: &str) -> ApiResult<PersonChoice> {
-        if !vault_core::is_case_person_key(handle_key) {
-            return Err(ApiError::invalid(
-                "This name comes from your messages, so it can't be changed here.",
-            ));
-        }
-        let name = vault_core::check_person_name(name).map_err(|p| ApiError::invalid(p.words()))?;
+        let name = typed_name(name)?;
         self.with_vault_mut(|open| {
+            // Hers by the vault's table, never by the key's shape.
+            if !open.vault.is_case_person(handle_key)? {
+                return Err(ApiError::invalid(
+                    "This name comes from your messages, so it can't be changed here.",
+                ));
+            }
             let p = open.vault.rename_case_person(handle_key, &name)?;
             Ok(PersonChoice {
+                recordings: open
+                    .vault
+                    .person_recording_counts()?
+                    .get(&p.key)
+                    .copied()
+                    .unwrap_or(0),
                 handle_key: p.key,
                 name: p.name,
                 messages: 0,
                 typed: true,
             })
+        })
+    }
+
+    /// `person_remove(recording_id, handle_key)`: Undo right after "Add <name>". Takes the
+    /// person she just added out of the case again when nothing names them any more (the
+    /// window undoes the voice first), so a misspelled name is not left on every card. Refused
+    /// for a name from her messages and while any recording names them. Audited by the vault.
+    /// Returns the recording's card.
+    pub fn person_remove(&self, recording_id: &str, handle_key: &str) -> ApiResult<SpeakerCard> {
+        self.with_vault_mut(|open| {
+            let r = open.vault.recording(recording_id)?;
+            if !open.vault.is_case_person(handle_key)? {
+                return Err(ApiError::invalid(
+                    "This name comes from your messages, so it stays in your case.",
+                ));
+            }
+            open.vault.remove_case_person(handle_key)?;
+            card_in(&open.vault, &r)
         })
     }
 }
@@ -1627,6 +1670,16 @@ pub async fn speaker_name_person(
     .await
 }
 
+/// `person_remove(recording_id, handle_key)`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn person_remove(
+    core: CoreState<'_>,
+    recording_id: String,
+    handle_key: String,
+) -> ApiResult<SpeakerCard> {
+    blocking(&core, move |c| c.person_remove(&recording_id, &handle_key)).await
+}
+
 /// `person_rename(handle_key, name)`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn person_rename(
@@ -1765,6 +1818,7 @@ mod tests {
             name: "Alex Example".into(),
             messages: 0,
             typed: false,
+            recordings: 0,
         }]
     }
 

@@ -748,6 +748,48 @@ fn a_recordings_only_case_names_a_person_by_typing() -> TestResult {
         .person_rename("+15550100", "Alex")
         .expect_err("not a typed person");
     assert_eq!(e.code, ErrorCode::InvalidInput);
+    // A label is not a name: refused in plain words, for adding and for fixing.
+    for label in ["Narcissist", "My abusive ex"] {
+        let e = core
+            .speaker_name_person(&second, 1, label)
+            .expect_err("a label");
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            e.message,
+            "Type their name, not a description of them. For example, Alex Example."
+        );
+        let e = core
+            .person_rename(&alex.handle_key, label)
+            .expect_err("a label");
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+    }
+    // Undo right after "Add Jordan Smaple": the window undoes the voice, then takes the unused
+    // person out again, so the typo is not left on every card.
+    let added = core.speaker_name_person(&second, 1, "Jordan Smaple")?;
+    let jordan = added
+        .card
+        .people
+        .iter()
+        .find(|p| p.name == "Jordan Smaple")
+        .ok_or("added")?
+        .clone();
+    assert_eq!(jordan.recordings, 1);
+    let e = core
+        .person_remove(&second, &jordan.handle_key)
+        .expect_err("still named on a recording");
+    assert_eq!(e.code, ErrorCode::InvalidInput);
+    core.speaker_decide(&second, 1, None, false)?;
+    let card = core.person_remove(&second, &jordan.handle_key)?;
+    assert_eq!(
+        card.people
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Alex Example"]
+    );
+    assert_eq!(card.people[0].recordings, 1);
+    // Alex names a voice on the first recording: stays.
+    assert!(core.person_remove(&second, &alex.handle_key).is_err());
 
     // ---- The exhibit: the speaker key and the custody record name the person.
     let out = root.join("Exhibits");
@@ -782,6 +824,9 @@ fn a_recordings_only_case_names_a_person_by_typing() -> TestResult {
     assert_eq!(v2["label"], "Alex Example");
     assert_eq!(v2["decided_as"], "person");
     assert_eq!(v2["name_typed_by_case_owner"], true);
+    // The name was fixed after she confirmed the voice: both names are on record.
+    assert_eq!(v2["name_history"][0]["name"], "Alex Exmaple");
+    assert_eq!(v2["name_history"][1]["name"], "Alex Example");
     let pdf = done["result"]["files"]
         .as_array()
         .ok_or("files")?
@@ -794,6 +839,10 @@ fn a_recordings_only_case_names_a_person_by_typing() -> TestResult {
     assert!(
         text.contains("Voice 2: Alex Example (confirmed by the case owner"),
         "{text}"
+    );
+    assert!(
+        text.contains("as Alex Exmaple; name corrected on"),
+        "the name she confirmed is printed too: {text}"
     );
     assert!(!text.contains("person-"), "never the key");
     settle(&core);

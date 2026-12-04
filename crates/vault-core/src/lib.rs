@@ -58,8 +58,8 @@ pub use exhibit::{
 };
 pub use model::*;
 pub use people::{
-    CASE_PERSON_PREFIX, CasePerson, PERSON_NAME_MAX_CHARS, PersonNameProblem, check_person_name,
-    is_case_person_key, same_person_name, tidy_person_name,
+    CASE_PERSON_PREFIX, CasePerson, NameSince, PERSON_NAME_MAX_CHARS, PersonNameProblem,
+    check_person_name, is_case_person_key, same_person_name, tidy_person_name,
 };
 pub use query::{MessageQuery, fts5_query_from_user};
 pub use recordings::{

@@ -117,6 +117,7 @@ fn exhibit(rec: Recording, rt: Option<RecordingTurns>) -> RecordingExhibit {
         recording: rec,
         turns: rt,
         person_names: BTreeMap::from([("h-alex".to_string(), "Alex Example".to_string())]),
+        typed_people: BTreeMap::new(),
         source_words: "File added: Kitchen talk.m4a".into(),
         source_record_id: "record-1".into(),
         source_paths: vec!["/Users/example/Kitchen talk.m4a".into()],
@@ -179,6 +180,55 @@ fn every_time_says_where_it_came_from() {
     assert_eq!(
         recording_time_words(&fine, New_York),
         "Recorded: March 14, 2025, 6:02 PM EDT (22:02 UTC). Time from Voice Memos."
+    );
+}
+
+#[test]
+fn a_renamed_typed_person_shows_the_name_she_confirmed() {
+    let mut ex = exhibit(recording("Mp4Header", false), Some(turns(false)));
+    // "h-alex" stands in for a person she typed: "Alex Exmaple" before the decision on
+    // March 20, 2025, fixed to "Alex Example" on December 3, 2026.
+    ex.typed_people = BTreeMap::from([(
+        "h-alex".to_string(),
+        vec![
+            vault_core::NameSince {
+                name: "Alex Exmaple".into(),
+                from_utc: utc(2025, 3, 1, 12, 0),
+            },
+            vault_core::NameSince {
+                name: "Alex Example".into(),
+                from_utc: utc(2026, 12, 3, 18, 0),
+            },
+        ],
+    )]);
+    let v = recording_view(&ex, 1, New_York);
+    assert_eq!(
+        v.speaker_key[1],
+        "Voice 2: Alex Example (suggested by voice matching, confirmed by the case owner on \
+         March 20, 2025 as Alex Exmaple; name corrected on December 3, 2026)"
+    );
+    let c = crate::recording_custody_json(&ex);
+    let voice2 = &c["speakers"]["voices"][1];
+    assert_eq!(voice2["name_typed_by_case_owner"], true);
+    assert_eq!(voice2["name_history"][0]["name"], "Alex Exmaple");
+    assert_eq!(voice2["name_history"][1]["name"], "Alex Example");
+    assert!(c["speakers"]["voices"][0]["name_history"].is_null());
+
+    // Renamed before the decision: the name she confirmed is the current one, printed once.
+    if let Some(h) = ex.typed_people.get_mut("h-alex") {
+        h[1].from_utc = utc(2025, 3, 2, 12, 0);
+    }
+    let v = recording_view(&ex, 1, New_York);
+    assert_eq!(
+        v.speaker_key[1],
+        "Voice 2: Alex Example (suggested by voice matching, confirmed by the case owner on March 20, 2025)"
+    );
+    // A message handle is never marked as typed, whatever its key looks like.
+    let plain = exhibit(recording("Mp4Header", false), Some(turns(false)));
+    let c = crate::recording_custody_json(&plain);
+    assert_eq!(
+        c["speakers"]["voices"][1]["name_typed_by_case_owner"],
+        false
     );
 }
 

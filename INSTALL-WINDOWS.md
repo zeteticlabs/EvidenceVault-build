@@ -102,7 +102,8 @@ the originals on this PC are never changed. The app then listens to each recordi
 writes what was said, and tells the voices apart. It asks you **Who is speaking?** once per
 recording: play each voice and choose Me, the other person, someone else, or not sure. If the
 other person is not listed (no texts from them in the case yet), choose **A person in the
-case...** and type their name once; after that they are a choice on every recording. The
+case...** and type their name once; after that they are a choice on every recording. Added
+the wrong name? Press **Undo** right away; to fix the spelling later, press **Fix the name**. The
 transcript and speaker labels are made by a machine, so check them against the audio.
 
 When the files for listening are not on this PC yet, the recording's page offers **Download

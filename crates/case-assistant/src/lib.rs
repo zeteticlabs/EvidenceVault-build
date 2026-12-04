@@ -22,7 +22,7 @@ pub use catalog::{
     CATALOG, CPU_EVIDENCE_TOKENS, CPU_SLOW_NOTE, ModelSpec, Runtime, TierChoice, is_apple_silicon,
     spec, spec_by_sha256, tier_for, total_memory_bytes, total_memory_gib,
 };
-pub use labels::labels_a_person;
+pub use labels::{NAME_IS_A_LABEL, labels_a_person, name_labels_a_person};
 pub use prompt::{APP_NAME, SAFETY_BLOCK, Starter, items_block, starter, starters, system_prompt};
 pub use retrieval::{
     AskInput, Evidence, EvidenceItem, EvidenceKind, RECORDING_LABEL, VOICE_NOTE_LABEL, gather,
