@@ -604,3 +604,274 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+// ------------------------------------------------------------------ a person named by typing
+
+/// Text of a PDF (lopdf), whitespace collapsed.
+fn pdf_text(path: &Path) -> String {
+    let doc = lopdf::Document::load(path).expect("lopdf parses the PDF");
+    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let raw = doc.extract_text(&pages).expect("lopdf extracts text");
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A case with recordings and no messages at all (contract change 2026-12-03, "A person in
+/// the case"): she names Voice 2 by typing; the person is then a choice on every card, gets
+/// voice-print suggestions, and counts as a person in Patterns, Ask and the exhibit.
+#[test]
+fn a_recordings_only_case_names_a_person_by_typing() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let (tx, rx) = channel();
+    let mut opts = CoreOptions::new(root.join("config"), root.join("work"));
+    opts.kdf = KdfParams::INSECURE_FAST_FOR_TESTS;
+    opts.ocr = false;
+    opts.models_dir = root.join("models");
+    let core = Core::new(opts, Arc::new(Sink(Mutex::new(tx))))?;
+    let parent = root.join("Cases");
+    fs::create_dir_all(&parent)?;
+    let case = core.vault_create(&parent, "Example v. Sample", &secret(PASSPHRASE.into()))?;
+    let case_dir = PathBuf::from(&case.path);
+
+    let files = root.join("Recordings");
+    fs::create_dir_all(&files)?;
+    fs::write(files.join("20250314 180200.wav"), wav(220.0))?;
+    fs::write(files.join("20250402 081500.wav"), wav(440.0))?;
+    let job = core.recordings_add(vec![files.display().to_string()])?;
+    let (done, _) = wait(&rx, "recordings-add-done", &job.job);
+    let done: RecordingsAddDone = serde_json::from_value(done)?;
+    assert_eq!(done.added.len(), 2);
+    settle(&core);
+    let first = done
+        .added
+        .iter()
+        .find(|r| r.title == "20250314 180200")
+        .ok_or("first")?
+        .id
+        .clone();
+    let second = done
+        .added
+        .iter()
+        .find(|r| r.title == "20250402 081500")
+        .ok_or("second")?
+        .id
+        .clone();
+    core.set_speech_test_hooks(Some(Arc::new(Words)), None);
+    core.set_speaker_test_engine(Some(Arc::new(TwoVoices)));
+    let job = core.recordings_listen(None)?;
+    let (done, _) = wait(&rx, "recordings-listen-done", &job.job);
+    let done: RecordingsListenDone = serde_json::from_value(done)?;
+    assert_eq!(done.separated, 2);
+    settle(&core);
+
+    // No messages, so no people yet: only typing a name can name the other voice.
+    let card = core.speaker_card(&first)?;
+    assert!(card.people.is_empty());
+
+    // Plain words for names that cannot be used.
+    for (bad, words) in [
+        ("   ", "Type the person's name."),
+        (
+            "Alex Example Alex Example Alex Example Alex Example Alex Example Alex Example Alex",
+            "That name is too long. Use 80 letters or fewer.",
+        ),
+        ("me", "For your own voice, choose Me."),
+        (
+            "Voice 2",
+            "Type the person's name, for example Alex Example.",
+        ),
+    ] {
+        let e = core
+            .speaker_name_person(&first, 2, bad)
+            .expect_err("refused");
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+        assert_eq!(e.message, words, "{bad:?}");
+    }
+    assert!(
+        core.speaker_card(&first)?.people.is_empty(),
+        "nothing added"
+    );
+
+    // "A person in the case..." with a typo, then the typo fixed.
+    let named = core.speaker_name_person(&first, 2, "Alex Exmaple")?;
+    assert!(named.existing.is_none());
+    let alex = named.card.people.first().ok_or("the typed person")?.clone();
+    assert!(alex.typed && alex.handle_key.starts_with("person-"));
+    let v2 = named
+        .card
+        .voices
+        .iter()
+        .find(|v| v.voice == 2)
+        .ok_or("voice 2")?;
+    assert_eq!(v2.label, "Alex Exmaple");
+    let fixed = core.person_rename(&alex.handle_key, "Alex Example")?;
+    assert_eq!(fixed.name, "Alex Example");
+    let e = core.person_rename(&alex.handle_key, "").expect_err("empty");
+    assert_eq!(e.message, "Type the person's name.");
+    // The same name again is offered back, never a twin, and decides nothing.
+    let twin = core.speaker_name_person(&first, 1, "  alex   EXAMPLE")?;
+    assert_eq!(
+        twin.existing.as_ref().map(|p| p.handle_key.as_str()),
+        Some(alex.handle_key.as_str())
+    );
+    assert_eq!(twin.card.people.len(), 1);
+    assert!(
+        twin.card
+            .voices
+            .iter()
+            .find(|v| v.voice == 1)
+            .is_some_and(|v| v.decision.is_none())
+    );
+    let card = core.speaker_decide(&first, 1, Some(SpeakerChoiceInput::Me), false)?;
+    assert!(card.all_decided);
+    let detail = core.recording_get(&first)?;
+    assert_eq!(
+        detail
+            .turns
+            .iter()
+            .map(|t| (t.label.as_str(), t.confirmed))
+            .collect::<Vec<_>>(),
+        vec![("You", true), ("Alex Example", true)]
+    );
+
+    // The second recording: Alex Example is a one-tap choice and a suggestion (same prints).
+    let card = core.speaker_card(&second)?;
+    assert_eq!(card.people.len(), 1);
+    assert_eq!(card.people[0].name, "Alex Example");
+    let v2 = card.voices.iter().find(|v| v.voice == 2).ok_or("voice 2")?;
+    assert_eq!(
+        v2.suggestion.as_ref().map(|s| s.words.as_str()),
+        Some("Looks like Alex Example. Right?")
+    );
+    // A handle's name is not hers to change here.
+    let e = core
+        .person_rename("+15550100", "Alex")
+        .expect_err("not a typed person");
+    assert_eq!(e.code, ErrorCode::InvalidInput);
+
+    // ---- The exhibit: the speaker key and the custody record name the person.
+    let out = root.join("Exhibits");
+    fs::create_dir_all(&out)?;
+    let spec = ExportSpec {
+        selection: UiExhibitSelection::default(),
+        document_ids: Vec::new(),
+        exhibit_label: "R".into(),
+        bates_start: 1,
+        timezone: "America/Chicago".into(),
+        include_image_appendix: false,
+        title: None,
+        out_dir: Some(out.display().to_string()),
+        stamped_copies: false,
+        chronology_docx: false,
+        chronology_xlsx: false,
+        chronology_private_notes: false,
+        print_tag_names: false,
+        recording_ids: vec![first.clone()],
+        include_recording_audio: false,
+        print_recording_titles: false,
+    };
+    let job = core.export_run(spec)?;
+    let (done, _) = wait(&rx, "export-done", &job.job);
+    assert!(done["error"].is_null(), "{done}");
+    let dir = PathBuf::from(done["result"]["out_dir"].as_str().ok_or("out_dir")?);
+    let custody: Value = serde_json::from_slice(&fs::read(dir.join("chain-of-custody.json"))?)?;
+    let voices = custody["recordings"][0]["speakers"]["voices"]
+        .as_array()
+        .ok_or("voices")?;
+    let v2 = voices.iter().find(|v| v["voice"] == 2).ok_or("voice 2")?;
+    assert_eq!(v2["label"], "Alex Example");
+    assert_eq!(v2["decided_as"], "person");
+    assert_eq!(v2["name_typed_by_case_owner"], true);
+    let pdf = done["result"]["files"]
+        .as_array()
+        .ok_or("files")?
+        .iter()
+        .find(|f| f["kind"] == "Pdf")
+        .and_then(|f| f["path"].as_str())
+        .ok_or("pdf")?
+        .to_string();
+    let text = pdf_text(Path::new(&pdf));
+    assert!(
+        text.contains("Voice 2: Alex Example (confirmed by the case owner"),
+        "{text}"
+    );
+    assert!(!text.contains("person-"), "never the key");
+    settle(&core);
+    assert!(core.vault_verify()?.ok);
+
+    // ---- Patterns and Ask read the same vault.
+    core.lock_case(desktop::types::LockReason::User);
+    {
+        let v = Vault::open(&case_dir, &secret(PASSPHRASE.into()))?;
+        let names: std::collections::HashMap<String, String> =
+            v.person_names()?.into_iter().collect();
+        let (texts, _) = desktop::recording_texts(&v, &names)?;
+        let months = case_review::plan_months(case_review::CaseText {
+            messages: &[],
+            names: &names,
+            documents: &[],
+            recordings: &texts,
+            tz: chrono_tz::America::Chicago,
+        });
+        let (batch, item) = months
+            .iter()
+            .flat_map(|m| &m.batches)
+            .find_map(|b| {
+                b.items
+                    .iter()
+                    .find(|i| i.who == "Alex Example")
+                    .map(|i| (b, i))
+            })
+            .ok_or("Alex's turn in a month")?;
+        let date = item.date.ok_or("dated")?.format("%Y-%m-%d").to_string();
+        let flag = format!(
+            "FLAG: Threats | [{}] | Alex Example | {date} | \"I will pick them up at six\"",
+            item.label
+        );
+        let checked = case_review::check_batch(&flag, batch);
+        assert_eq!(checked.flags.len(), 1, "{:?} {}", checked, item.line);
+
+        let ev = case_assistant::gather(
+            &v,
+            &case_assistant::AskInput {
+                question: "Who will pick them up at six on Friday?".into(),
+                chat_guids: Vec::new(),
+                since: None,
+                until: None,
+                tag: None,
+                starter: None,
+            },
+            4_000,
+            &Utc,
+        )?;
+        let label_of = |who: &str, words: &str| {
+            ev.items
+                .iter()
+                .find(|i| {
+                    i.recording_id.as_deref() == Some(first.as_str())
+                        && i.who == who
+                        && i.text.contains(words)
+                })
+                .map(|i| i.label.clone())
+        };
+        let theirs = label_of("Alex Example", "pick them up").ok_or("Alex's turn in Ask")?;
+        let hers = label_of("You", "take them Friday").ok_or("her turn in Ask")?;
+        let kept = case_assistant::verify(
+            &format!("Alex Example said \"I will pick them up at six\" [{theirs}]."),
+            &ev,
+        );
+        assert!(kept.removed.is_empty(), "{:?}", kept.removed);
+        let dropped = case_assistant::verify(
+            &format!("Alex Example said \"Can you take them Friday\" [{hers}]."),
+            &ev,
+        );
+        assert!(!dropped.removed.is_empty(), "her own words are not Alex's");
+
+        // verify() catches a changed name of the typed person.
+        v.testkit_execute("UPDATE case_people SET name = 'Jordan Sample'")?;
+        let report = v.verify()?;
+        assert_eq!(report.case_people_mismatched, vec![alex.handle_key.clone()]);
+        assert!(!report.is_ok());
+    }
+    Ok(())
+}

@@ -18,7 +18,7 @@
 //! the same tables and column order.
 
 /// Schema version stored in `case_meta`.
-pub(crate) const SCHEMA_VERSION: &str = "6";
+pub(crate) const SCHEMA_VERSION: &str = "7";
 
 /// Upgrades a version 1 database (no `attachments.bytes_status`) to version 2. Rows whose
 /// file was not in the source become `not_in_source`; every other row keeps `stored`, and
@@ -426,5 +426,21 @@ CREATE TABLE audit_log (
     detail_json  TEXT NOT NULL,
     prev_hash    TEXT NOT NULL,
     hash         TEXT NOT NULL
+);
+"#;
+
+/// Upgrades a version 6 database to version 7: people she names herself on a "Who is
+/// speaking?" card (docs/RECORDINGS.md, contract change 2026-12-03 "A person in the case").
+/// `case_people` is an overlay like her speaker decisions: not raw evidence, never touching the
+/// raw `handles` table, and replayed from the audit log by `Vault::verify` (`case_person_added`,
+/// `case_person_renamed`). A key is `person-<uuid v4>`, so it never equals a message handle
+/// key, and a speaker decision names it exactly as it names a handle
+/// (`SpeakerChoice::Person { handle_key }`). No existing row is changed. The caller sets
+/// `schema_version` and writes the audit event in the same transaction.
+pub(crate) const UPGRADE_6_TO_7: &str = r#"
+CREATE TABLE case_people (
+    key        TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    added_utc  TEXT NOT NULL
 );
 "#;

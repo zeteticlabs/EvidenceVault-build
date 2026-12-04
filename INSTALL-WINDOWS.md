@@ -100,7 +100,9 @@ not read it, it says so on the same card; the other way in still works.
 The files are copied into your locked case byte for byte, with their fingerprint (SHA-256);
 the originals on this PC are never changed. The app then listens to each recording on this PC,
 writes what was said, and tells the voices apart. It asks you **Who is speaking?** once per
-recording: play each voice and choose Me, the other person, someone else, or not sure. The
+recording: play each voice and choose Me, the other person, someone else, or not sure. If the
+other person is not listed (no texts from them in the case yet), choose **A person in the
+case...** and type their name once; after that they are a choice on every recording. The
 transcript and speaker labels are made by a machine, so check them against the audio.
 
 When the files for listening are not on this PC yet, the recording's page offers **Download

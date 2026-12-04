@@ -258,7 +258,7 @@ Typst (=0.15.x embedded as a library, fonts from `typst-assets`, no system font 
   a transcript; `Verified.transcript_quotes` the quotes found only in a transcript, so the
   answer can say "from a machine transcript of a voice note".
 
-## Recorded conversations (schema 6)
+## Recorded conversations (schema 6 and 7)
 
 The full contract is `docs/RECORDINGS.md`; this is the crate-level summary.
 
@@ -277,6 +277,16 @@ The full contract is `docs/RECORDINGS.md`; this is the crate-level summary.
   recorded digest; `verify()` reports `recordings_checked`, `recording_blobs_missing`,
   `recording_digest_matches`, `speaker_rows_checked`, `speaker_rows_altered` and
   `speaker_digest_matches`, all part of `is_ok()`.
+- vault-core schema 7 (`people.rs`, `SCHEMA_VERSION = "7"`, `UPGRADE_6_TO_7`): `case_people`
+  (`key` = `"person-<uuid>"`, `name`, `added_utc`), people she named by typing on "Who is
+  speaking?". An overlay, never the raw `handles` table: `add_case_person(name) -> CasePerson`
+  (audited `case_person_added`), `rename_case_person(key, name)` (audited
+  `case_person_renamed`), `case_people()`, `person_names()` (handles and typed people, key ->
+  name; every reader of speaker names uses it), `check_person_name` / `PersonNameProblem::words`
+  (empty, over `PERSON_NAME_MAX_CHARS` = 80, "Me", words the app uses for voices), and
+  `same_person_name` (no twin of anyone already in the case). `SpeakerChoice::Person {
+  handle_key }` takes either kind of key. `verify()` replays both events and reports
+  `case_people_checked` and `case_people_mismatched` (part of `is_ok()`).
 - ingest-recordings (new crate): `find_voice_memos(&Backup, work_dir, tz) -> VoiceMemosFound`
   (CloudRecordings.db rows, with the ones listed but not in the backup counted apart),
   `extract_voice_memo(...)`, `scan_paths(paths) -> (Vec<CandidateFile>, Vec<SkippedPath>)` (at
@@ -297,7 +307,8 @@ The full contract is `docs/RECORDINGS.md`; this is the crate-level summary.
   numbers); the audio is copied to `recordings/R-<n> <name>` and listed in `SHA256SUMS.txt`.
 - desktop: commands `source_recordings`, `recordings_add`, `recordings_list`, `recording_get`,
   `recording_set_time`, `recording_playback`, `recording_audio`, `recordings_listen`,
-  `speakers_pending`, `speaker_card`, `speaker_decide` (RECORDINGS.md section 6.2); jobs
+  `speakers_pending`, `speaker_card`, `speaker_decide`, `speaker_name_person`, `person_rename`
+  (RECORDINGS.md section 6.2 and its 2026-12-03 "A person in the case" change); jobs
   `RecordingsAdd` and `RecordingsListen`; Voice Memos come in through `import_start`
   (`ImportSelection.recordings`, `ImportDone.recordings`); the overnight run listens to
   recordings as `recording:<id>` units after the voice notes.

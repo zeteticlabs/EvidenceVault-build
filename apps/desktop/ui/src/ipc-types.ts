@@ -1527,9 +1527,20 @@ export interface VoiceView {
 
 /** Rust: `desktop::recordings::PersonChoice`. */
 export interface PersonChoice {
+  /** A message handle's key, or `person-<uuid>` for a person she named herself. */
   handle_key: string;
   name: string;
   messages: number;
+  /** True for a person she named by typing ("A person in the case..."); her name can be fixed. They come first. */
+  typed?: boolean;
+}
+
+/** Rust: `desktop::recordings::NamedPerson`: what typing a name on "Who is speaking?" did. */
+export interface NamedPerson {
+  /** The card after the choice (unchanged when `existing` is set). */
+  card: SpeakerCard;
+  /** Someone already in the case has this name: nothing was added or decided; offer this person instead of a twin. */
+  existing: PersonChoice | null;
 }
 
 /** Rust: `desktop::recordings::SpeakerCard`. */
@@ -1756,6 +1767,10 @@ export interface Commands {
     args: { recording_id: string; voice: number; choice: SpeakerChoiceInput | null; via_suggestion: boolean };
     result: SpeakerCard;
   };
+  /** "A person in the case...": adds the typed person and decides the voice as them, or offers back someone who already has that name. */
+  speaker_name_person: { args: { recording_id: string; voice: number; name: string }; result: NamedPerson };
+  /** Fixes the name of a person she named herself (audited). */
+  person_rename: { args: { handle_key: string; name: string }; result: PersonChoice };
 }
 
 /** Event `close-requested`: the words for the close guard's card. */

@@ -396,7 +396,7 @@ fn schema_4_vault_is_upgraded_on_open() {
     assert_eq!(last.action, "schema_upgraded");
     let detail: serde_json::Value = serde_json::from_str(&last.detail_json).expect("json");
     assert_eq!(detail["from"], "4");
-    assert_eq!(detail["to"], "6");
+    assert_eq!(detail["to"], "7");
     assert_eq!(detail["pre_upgrade_digest_matched"], true);
     let report = v.verify().expect("verify");
     assert!(report.is_ok(), "{report:?}");

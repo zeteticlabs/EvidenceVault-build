@@ -930,14 +930,8 @@ impl Vault {
             )));
         };
         if let Some(SpeakerChoice::Person { handle_key }) = &choice {
-            let known = self
-                .conn
-                .query_row("SELECT 1 FROM handles WHERE key = ?1", [handle_key], |_| {
-                    Ok(())
-                })
-                .optional()?
-                .is_some();
-            if !known {
+            // A message handle or a person she named herself (`case_people`).
+            if !self.person_known(handle_key)? {
                 return Err(VaultError::NotFound(format!("person {handle_key}")));
             }
         }

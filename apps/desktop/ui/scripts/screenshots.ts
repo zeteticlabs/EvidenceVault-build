@@ -3,7 +3,8 @@
 // Usage: node scripts/screenshots.ts [baseUrl] [ask|whatsapp]  ("ask" takes only the Ask your records
 // shots; "whatsapp" only the Sky WhatsApp shots, sky-4g-... and sky-4h-...; "final" the guided path and
 // overnight screens at 1366x768 and 200% zoom, saved to docs/screens/final/; "recordings" the
-// recorded-conversation screens, at most 8, saved to docs/screens/recordings/)
+// recorded-conversation screens, at most 8, saved to docs/screens/recordings/; "people" the three
+// "A person in the case..." shots at 1366x768, saved to $SHOTS_OUT or docs/screens/people/)
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,10 @@ import { join, resolve } from "node:path";
 const BASE = process.argv[2] ?? "http://127.0.0.1:5174/";
 const ONLY_FINAL = process.argv[3] === "final";
 const ONLY_RECORDINGS = process.argv[3] === "recordings";
-const OUT = resolve(import.meta.dirname, `../../../../docs/screens/${ONLY_FINAL ? "final" : ONLY_RECORDINGS ? "recordings" : "phase2"}`);
+const ONLY_PEOPLE = process.argv[3] === "people";
+const OUT = ONLY_PEOPLE
+  ? resolve(process.env.SHOTS_OUT ?? resolve(import.meta.dirname, "../../../../docs/screens/people"))
+  : resolve(import.meta.dirname, `../../../../docs/screens/${ONLY_FINAL ? "final" : ONLY_RECORDINGS ? "recordings" : "phase2"}`);
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PORT = Number(process.env.CDP_PORT ?? 9333);
 const ONLY_ASK = process.argv[3] === "ask";
@@ -277,6 +281,38 @@ if (ONLY_RECORDINGS) {
   await waitFor("What was said");
   await sleep(600);
   await shot("200pct-04-recording-page");
+
+  ws.close();
+  chrome.kill();
+  process.exit(0);
+}
+
+if (ONLY_PEOPLE) {
+  // "Who is speaking?" in a case with no messages from the other parent (`people=none`):
+  // the name field, the voice named, and someone already in the case offered back.
+  await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  const scrollTo = (text: string) =>
+    evaluate(`(() => {
+      const el = [...document.querySelectorAll('h1, h2, h3')].find((e) => e.textContent && e.textContent.includes(${JSON.stringify(text)}));
+      el?.scrollIntoView({ block: 'start' });
+      return !!el;
+    })()`);
+  await open("recording", "sky", "&focus=rec-dentist&people=none");
+  await waitFor("Who is speaking in");
+  await scrollTo("Who is speaking in");
+  await click("A person in the case");
+  await type(".voice-person input", "Jordan Sample");
+  await shot("1366-people-01-name-field");
+
+  await click("Add Jordan Sample");
+  await waitFor("Fix the name", 8000);
+  await scrollTo("Who is speaking in");
+  await shot("1366-people-02-named");
+
+  await click("No");
+  await click("A person in the case");
+  await type(".voice-person input", "jordan  sample");
+  await shot("1366-people-03-already-in-case");
 
   ws.close();
   chrome.kill();

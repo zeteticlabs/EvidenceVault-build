@@ -12,6 +12,9 @@
  *   those 4 files; a path ending in .txt or .pdf is not a recording.
  * - Listening runs in about 10 seconds. `&listen=fail` makes the second recording fail.
  * - Audio is a silent WAV made here, in 5-minute windows, so the player works in a browser.
+ * - "A person in the case..." adds a typed person to the open case (a one-tap choice on every
+ *   card after). `&people=none` hides the message people from "Who is speaking?", as in a case
+ *   with recordings but no messages from the other parent.
  */
 import type {
   AnswerSource,
@@ -36,7 +39,15 @@ import type {
   TurnView,
   VoiceView,
 } from "../ipc-types.ts";
-import { RECORDING_EXHIBIT_LINE, TIME_SOURCE_WORDS, choiceLabel } from "../lib/recordings.ts";
+import {
+  RECORDING_EXHIBIT_LINE,
+  TIME_SOURCE_WORDS,
+  choiceLabel,
+  personNameProblem,
+  personNamed,
+  samePersonName,
+  tidyPersonName,
+} from "../lib/recordings.ts";
 import { searchMatches } from "./backend.ts";
 import { transcriptNotice } from "./transcribe.ts";
 
@@ -357,14 +368,31 @@ export function createMockRecordings(opts: {
     opts.vault().sorted = null;
   };
 
+  const peopleOff = opts.params.get("people") === "none";
+  /** People she named by typing, per case. */
+  const typedByCase = new Map<string, PersonChoice[]>();
+  let typedSeq = 0;
+  const typed = (): PersonChoice[] => {
+    const p = opts.vault().path;
+    let l = typedByCase.get(p);
+    if (!l) {
+      l = [];
+      typedByCase.set(p, l);
+    }
+    return l;
+  };
+  /** Typed people first (by name), then the message people, most messages first. */
   const people = (): PersonChoice[] => {
     const v = opts.vault();
     const counts = new Map<string, number>();
     for (const m of v.data.messages) if (m.sender && !m.is_from_me) counts.set(m.sender, (counts.get(m.sender) ?? 0) + 1);
-    return v.data.handles
-      .filter((h) => h.display_name && !h.key.includes("@s.whatsapp.net"))
-      .map((h) => ({ handle_key: h.key, name: h.display_name ?? h.raw, messages: counts.get(h.key) ?? 0 }))
-      .sort((a, b) => b.messages - a.messages);
+    const handles = peopleOff
+      ? []
+      : v.data.handles
+          .filter((h) => h.display_name && !h.key.includes("@s.whatsapp.net"))
+          .map((h) => ({ handle_key: h.key, name: h.display_name ?? h.raw, messages: counts.get(h.key) ?? 0, typed: false }))
+          .sort((a, b) => b.messages - a.messages);
+    return [...[...typed()].sort((a, b) => a.name.localeCompare(b.name)), ...handles];
   };
   const viewOf = (c: SpeakerChoiceInput): SpeakerChoiceView => {
     if (c === "Me" || c === "NotSure") return c;
@@ -380,7 +408,13 @@ export function createMockRecordings(opts: {
     const others = list().filter((x) => x !== r);
     const confirmed = (pred: (c: SpeakerChoiceView) => boolean) => others.some((x) => [...x.decisions.values()].some((d) => pred(d.choice)));
     if (voice === 1 && (r.suggestMe || confirmed((c) => c === "Me"))) return { choice: "Me", words: "Looks like you. Right?" };
-    if (voice === 2 && confirmed((c) => typeof c === "object" && "Person" in c && c.Person.handle_key === ALEX)) {
+    // A person she named by typing, confirmed in another recording, is suggested for voice 2.
+    for (const p of typed()) {
+      if (voice === 2 && confirmed((c) => typeof c === "object" && "Person" in c && c.Person.handle_key === p.handle_key)) {
+        return { choice: { Person: { handle_key: p.handle_key, name: p.name } }, words: `Looks like ${p.name}. Right?` };
+      }
+    }
+    if (!peopleOff && voice === 2 && confirmed((c) => typeof c === "object" && "Person" in c && c.Person.handle_key === ALEX)) {
       return { choice: { Person: { handle_key: ALEX, name: "Alex Example" } }, words: "Looks like Alex Example. Right?" };
     }
     return null;
@@ -404,7 +438,7 @@ export function createMockRecordings(opts: {
     return {
       recording: r.summary,
       voices,
-      people: people().slice(0, 6),
+      people: people().slice(0, typed().length + 6),
       all_decided: voices.length > 0 && voices.every((v) => v.decision !== null),
       separated: r.voices.length > 1,
     };
@@ -617,6 +651,40 @@ export function createMockRecordings(opts: {
       else r.decisions.set(voice, { choice: viewOf(choice), via: via_suggestion });
       changed();
       return card(r);
+    },
+    async speaker_name_person({ recording_id, voice, name }: Commands["speaker_name_person"]["args"]) {
+      await sleep(150);
+      const r = find(recording_id);
+      const problem = personNameProblem(name);
+      if (problem) throw apiErr("InvalidInput", problem);
+      const same = personNamed(people(), name);
+      if (same) return { card: card(r), existing: same };
+      if (!r.voices.some((v) => v.voice === voice)) throw apiErr("NotFound", "That voice is not in this recording any more. Open the recording again.");
+      typedSeq += 1;
+      const p: PersonChoice = { handle_key: `person-mock-${typedSeq}`, name: tidyPersonName(name), messages: 0, typed: true };
+      typed().push(p);
+      r.decisions.set(voice, { choice: { Person: { handle_key: p.handle_key, name: p.name } }, via: false });
+      changed();
+      return { card: card(r), existing: null };
+    },
+    async person_rename({ handle_key, name }: Commands["person_rename"]["args"]) {
+      await sleep(100);
+      const p = typed().find((x) => x.handle_key === handle_key);
+      if (!p) throw apiErr("InvalidInput", "This name comes from your messages, so it can't be changed here.");
+      const problem = personNameProblem(name);
+      if (problem) throw apiErr("InvalidInput", problem);
+      const other = people().find((x) => x.handle_key !== handle_key && samePersonName(x.name, name));
+      if (other) throw apiErr("InvalidInput", `${other.name} is already in this case.`);
+      p.name = tidyPersonName(name);
+      for (const r of list()) {
+        for (const d of r.decisions.values()) {
+          if (typeof d.choice === "object" && "Person" in d.choice && d.choice.Person.handle_key === handle_key) {
+            d.choice = { Person: { handle_key, name: p.name } };
+          }
+        }
+      }
+      changed();
+      return { ...p };
     },
   };
 

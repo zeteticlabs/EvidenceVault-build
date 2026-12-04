@@ -471,7 +471,7 @@ struct CaseRead {
 
 /// The recordings' turns as the month pass reads them: confirmed names only, `may_flag` for
 /// her and the people in the case.
-fn recording_texts(
+pub fn recording_texts(
     vault: &Vault,
     names: &HashMap<String, String>,
 ) -> ApiResult<(Vec<RecordingText>, Vec<String>)> {
@@ -524,18 +524,8 @@ fn recording_minutes(r: &vault_core::Recording) -> f64 {
 
 impl CaseRead {
     fn load(vault: &Vault, tz: Tz) -> ApiResult<CaseRead> {
-        let names: HashMap<String, String> = vault
-            .handles()?
-            .into_iter()
-            .map(|h| {
-                let name = h
-                    .display_name
-                    .clone()
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| h.raw.clone());
-                (h.key, name)
-            })
-            .collect();
+        // Message handles and the people she named herself ("Who is speaking?").
+        let names: HashMap<String, String> = vault.person_names()?.into_iter().collect();
         let chat_names: HashMap<String, String> = vault
             .chats()?
             .into_iter()

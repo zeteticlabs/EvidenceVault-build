@@ -215,18 +215,8 @@ fn gather(vault: &Vault, spec: &ExportSpec, tz: Tz) -> ApiResult<Gathered> {
             &b.id,
         ))
     });
-    let person_names: BTreeMap<String, String> = vault
-        .handles()?
-        .into_iter()
-        .map(|h| {
-            let name = h
-                .display_name
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| h.raw.clone());
-            (h.key, name)
-        })
-        .collect();
+    // Message handles and the people she named herself.
+    let person_names: BTreeMap<String, String> = vault.person_names()?;
     let all_records = vault.extraction_records()?;
     let mut taken_names = HashSet::new();
     let mut recordings = Vec::new();

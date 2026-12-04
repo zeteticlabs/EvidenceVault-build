@@ -5,6 +5,7 @@
  */
 import type {
   ListenFailure,
+  PersonChoice,
   RecordingState,
   RecordingSummary,
   RecordingsAddDone,
@@ -145,6 +146,77 @@ export function sameChoice(a: SpeakerChoiceView | null, b: SpeakerChoiceInput | 
   if ("Person" in a && "Person" in b) return a.Person.handle_key === b.Person.handle_key;
   if ("SomeoneElse" in a && "SomeoneElse" in b) return (a.SomeoneElse.name ?? "") === (b.SomeoneElse.name ?? "");
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// "A person in the case...": a person she names by typing (contract change 2026-12-03)
+// ---------------------------------------------------------------------------
+
+/** The longest name she can type (same as `vault_core::PERSON_NAME_MAX_CHARS`). */
+export const PERSON_NAME_MAX = 80;
+/** Message-handle people shown as their own buttons; the rest are in "A person in the case...". */
+export const PEOPLE_SHOWN = 3;
+/** Under the name field: what adding a person does. */
+export const PERSON_ADD_NOTE = "They become a choice on every recording in this case.";
+
+/** The name as it will be kept: spaces trimmed, runs of spaces made one (as the vault does). */
+export function tidyPersonName(name: string): string {
+  return name
+    .split(/[\s\p{Cc}]+/u)
+    .filter((w) => w.length > 0)
+    .join(" ");
+}
+
+/** Why a typed name cannot be used, in her words (the vault's own words), or null. */
+export function personNameProblem(name: string): string | null {
+  const tidy = tidyPersonName(name);
+  if (tidy === "") return "Type the person's name.";
+  if ([...tidy].length > PERSON_NAME_MAX) return "That name is too long. Use 80 letters or fewer.";
+  const lower = tidy.toLowerCase();
+  if (["me", "you", "i", "myself", "me myself"].includes(lower)) return "For your own voice, choose Me.";
+  const first = lower.split(" ")[0] ?? "";
+  if (
+    !/\p{L}/u.test(tidy) ||
+    first === "voice" ||
+    first === "voices" ||
+    lower.startsWith("someone") ||
+    lower.startsWith("not sure") ||
+    lower === "unknown" ||
+    /[[\]]/.test(tidy)
+  ) {
+    return "Type the person's name, for example Alex Example.";
+  }
+  return null;
+}
+
+/** True when two names are the same person's name as she would read them (case and spaces ignored). */
+export function samePersonName(a: string, b: string): boolean {
+  const x = tidyPersonName(a).toLowerCase();
+  return x !== "" && x === tidyPersonName(b).toLowerCase();
+}
+
+/** Someone already in the case with this name (never make a twin). */
+export function personNamed(people: PersonChoice[], name: string): PersonChoice | null {
+  return people.find((p) => samePersonName(p.name, name)) ?? null;
+}
+
+/**
+ * The people shown as one-tap buttons: every person she named herself (few, and made for these
+ * recordings), then the 3 the case holds the most messages with. The rest are listed inside
+ * "A person in the case...".
+ */
+export function peopleOnCard(people: PersonChoice[]): { buttons: PersonChoice[]; more: PersonChoice[] } {
+  const typed = people.filter((p) => p.typed);
+  const handles = people.filter((p) => !p.typed);
+  return { buttons: [...typed, ...handles.slice(0, PEOPLE_SHOWN)], more: handles.slice(PEOPLE_SHOWN) };
+}
+
+/** The add button: "Use Alex Example" for someone already in the case, else "Add <name>". */
+export function addPersonLabel(people: PersonChoice[], name: string): string {
+  const same = personNamed(people, name);
+  if (same) return `Use ${same.name}`;
+  const tidy = tidyPersonName(name);
+  return tidy ? `Add ${tidy}` : "Add";
 }
 
 /** The voices shown before "Show N more voices": the 4 who speak most (section 1.4). */

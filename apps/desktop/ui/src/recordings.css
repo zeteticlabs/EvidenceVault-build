@@ -172,6 +172,49 @@
   flex: 1 1 12em;
 }
 
+/* "A person in the case..." and "Fix the name": a name field under the choices. */
+.voice-person {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface2);
+}
+
+.voice-person-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.voice-person-row,
+.voice-person-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-person-row input {
+  flex: 1 1 16em;
+  min-width: 12em;
+  max-width: 28em;
+}
+
+/* A long typed name never stretches the button off the card. */
+.voice-person-add {
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-person p,
+.voice-person-error {
+  margin: 0;
+}
+
 .speaker-done {
   display: grid;
   gap: 8px;

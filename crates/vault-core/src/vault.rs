@@ -35,7 +35,7 @@ use crate::model::{
 use crate::query::{MessageFilter, MessageQuery};
 use crate::schema::{
     SCHEMA, SCHEMA_VERSION, UPGRADE_1_TO_2, UPGRADE_2_TO_3, UPGRADE_3_TO_4, UPGRADE_4_TO_5,
-    UPGRADE_5_TO_6,
+    UPGRADE_5_TO_6, UPGRADE_6_TO_7,
 };
 use crate::timefmt::{fmt_ts, parse_opt_ts, parse_ts};
 
@@ -200,6 +200,13 @@ pub struct VerifyReport {
     /// Recording ids whose time corrections do not match the audit log.
     #[serde(default)]
     pub recording_times_mismatched: Vec<String>,
+    /// People she named herself (`case_people`) checked against the audit log.
+    #[serde(default)]
+    pub case_people_checked: u64,
+    /// Keys of people she named herself whose row does not match the audit log's replay of
+    /// `case_person_added` / `case_person_renamed` (a changed name, an extra or missing row).
+    #[serde(default)]
+    pub case_people_mismatched: Vec<String>,
 }
 
 impl VerifyReport {
@@ -224,6 +231,7 @@ impl VerifyReport {
             && self.speaker_digest_matches != Some(false)
             && self.speaker_decisions_mismatched.is_empty()
             && self.recording_times_mismatched.is_empty()
+            && self.case_people_mismatched.is_empty()
     }
 }
 
@@ -373,6 +381,7 @@ impl Vault {
         tx.execute_batch(UPGRADE_3_TO_4)?;
         tx.execute_batch(UPGRADE_4_TO_5)?;
         tx.execute_batch(UPGRADE_5_TO_6)?;
+        tx.execute_batch(UPGRADE_6_TO_7)?;
         for (k, v) in [
             ("schema_version", SCHEMA_VERSION),
             ("case_id", config.case_id.as_str()),
@@ -426,7 +435,7 @@ impl Vault {
             .optional()?;
         match schema.as_deref() {
             Some(v) if v == SCHEMA_VERSION => {}
-            Some(old @ ("1" | "2" | "3" | "4" | "5")) => upgrade_schema(&mut conn, old)?,
+            Some(old @ ("1" | "2" | "3" | "4" | "5" | "6")) => upgrade_schema(&mut conn, old)?,
             _ => {
                 return Err(VaultError::Corrupt(format!(
                     "unexpected schema version {schema:?}"
@@ -1359,6 +1368,7 @@ impl Vault {
             None => None,
         };
         crate::recordings::verify_recordings(&self.conn, &events, &mut report)?;
+        crate::people::verify_people(&self.conn, &events, &mut report)?;
 
         let chain = audit::check(&self.conn)?;
         report.audit_entries = chain.entries;
@@ -1515,16 +1525,23 @@ fn upgrade_schema(conn: &mut Connection, from: &str) -> Result<()> {
             Some(d) => Some(raw_digest(&tx)?.0 == d),
             None => None,
         }
-    } else if from == "5" {
-        // A schema 5 vault records the raw, transcript and review digests: all three must
-        // still match before the upgrade records new ones.
+    } else if from == "5" || from == "6" {
+        // A schema 5 vault records the raw, transcript and review digests (schema 6 also the
+        // recording and speaker digests): all must still match before the upgrade records new
+        // ones. (Her schema 6 decisions are replayed from the audit log by `verify`, so an
+        // upgrade cannot hide a change to them either.)
         let events = audit::all(&tx)?;
         let mut checked = None;
-        for (key, current) in [
+        let mut digests = vec![
             ("raw_digest", raw_digest(&tx)?),
             ("transcript_digest", transcript_digest(&tx)?),
             ("review_digest", review_digest(&tx)?),
-        ] {
+        ];
+        if from == "6" {
+            digests.push(("recording_digest", recording_digest(&tx)?));
+            digests.push(("speaker_digest", speaker_digest(&tx)?));
+        }
+        for (key, current) in digests {
             if let Some(d) = last_recorded(&events, key) {
                 checked = Some(checked.unwrap_or(true) && current.0 == d);
             }
@@ -1533,24 +1550,32 @@ fn upgrade_schema(conn: &mut Connection, from: &str) -> Result<()> {
     } else {
         None
     };
-    if from != "4" && from != "5" {
+    if !matches!(from, "4" | "5" | "6") {
         tx.execute_batch(UPGRADE_3_TO_4)?;
     }
-    if from != "5" {
+    if !matches!(from, "5" | "6") {
         tx.execute_batch(UPGRADE_4_TO_5)?;
     }
-    tx.execute_batch(UPGRADE_5_TO_6)?;
+    if from != "6" {
+        tx.execute_batch(UPGRADE_5_TO_6)?;
+    }
+    tx.execute_batch(UPGRADE_6_TO_7)?;
     let added = match from {
-        "5" => "recorded conversations (empty)",
-        "4" => "the overnight review (empty), recorded conversations (empty)",
+        "6" => "people named by the case owner (empty)",
+        "5" => "recorded conversations (empty), people named by the case owner (empty)",
+        "4" => {
+            "the overnight review (empty), recorded conversations (empty), people named by the \
+             case owner (empty)"
+        }
         "3" => {
             "machine transcripts of audio attachments (empty), the overnight review (empty), \
-             recorded conversations (empty)"
+             recorded conversations (empty), people named by the case owner (empty)"
         }
         _ => {
             "message unsent and Recently Deleted fields (empty for existing rows), documents, \
              document dates, machine transcripts of audio attachments (empty), the overnight \
-             review (empty), recorded conversations (empty)"
+             review (empty), recorded conversations (empty), people named by the case owner \
+             (empty)"
         }
     };
     tx.execute(

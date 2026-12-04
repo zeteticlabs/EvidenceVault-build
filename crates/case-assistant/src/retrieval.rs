@@ -200,17 +200,8 @@ pub(crate) struct Names {
 
 impl Names {
     pub(crate) fn load(vault: &Vault) -> VaultResult<Names> {
-        let handles = vault
-            .handles()?
-            .into_iter()
-            .map(|h| {
-                let name = h
-                    .display_name
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or(h.raw);
-                (h.key, name)
-            })
-            .collect();
+        // Message handles and the people she named herself on a "Who is speaking?" card.
+        let handles = vault.person_names()?.into_iter().collect();
         let chats = vault
             .chats()?
             .into_iter()

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-person-rename"
+description = "Enables the person_rename command without any pre-configured scope."
+commands.allow = ["person_rename"]
+
+[[permission]]
+identifier = "deny-person-rename"
+description = "Denies the person_rename command without any pre-configured scope."
+commands.deny = ["person_rename"]

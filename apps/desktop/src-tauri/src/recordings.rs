@@ -148,9 +148,24 @@ pub struct SpeakerSuggestion {
 /// A person she can pick.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonChoice {
+    /// A message handle's key, or `person-<uuid>` for a person she named herself.
     pub handle_key: String,
     pub name: String,
     pub messages: u64,
+    /// True for a person she named herself by typing ("A person in the case..."): her name
+    /// can be fixed with `person_rename`. Such people come first in `SpeakerCard.people`.
+    #[serde(default)]
+    pub typed: bool,
+}
+
+/// `speaker_name_person`: what typing a name on "Who is speaking?" did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedPerson {
+    /// The card after the choice (unchanged when `existing` is set).
+    pub card: SpeakerCard,
+    /// Someone already in the case has this name: nothing was added and the voice was not
+    /// decided, so the window offers this person instead of making a twin.
+    pub existing: Option<PersonChoice>,
 }
 
 /// One voice in "Who is speaking?".
@@ -389,9 +404,12 @@ pub fn build_speaker_card(
 
 // ------------------------------------------------------------------ vault reads
 
+/// Everyone a voice can be: the people she named herself first (by name; few, and she made
+/// them for these recordings), then the people the case holds messages with (most messages
+/// first, then by name).
 fn people_of(vault: &Vault) -> ApiResult<Vec<PersonChoice>> {
     let counts = vault.messages_by_sender()?;
-    let mut out: Vec<PersonChoice> = vault
+    let mut handles: Vec<PersonChoice> = vault
         .handles()?
         .into_iter()
         .map(|h| PersonChoice {
@@ -402,9 +420,21 @@ fn people_of(vault: &Vault) -> ApiResult<Vec<PersonChoice>> {
                 .unwrap_or_else(|| h.raw.clone()),
             messages: counts.get(&h.key).copied().unwrap_or(0),
             handle_key: h.key,
+            typed: false,
         })
         .collect();
-    out.sort_by(|a, b| b.messages.cmp(&a.messages).then(a.name.cmp(&b.name)));
+    handles.sort_by(|a, b| b.messages.cmp(&a.messages).then(a.name.cmp(&b.name)));
+    let mut out: Vec<PersonChoice> = vault
+        .case_people()?
+        .into_iter()
+        .map(|p| PersonChoice {
+            handle_key: p.key,
+            name: p.name,
+            messages: 0,
+            typed: true,
+        })
+        .collect();
+    out.extend(handles);
     Ok(out)
 }
 
@@ -582,6 +612,76 @@ impl Core {
                 via_suggestion,
             )?;
             card_in(&open.vault, &r)
+        })
+    }
+
+    /// `speaker_name_person(recording_id, voice, name)`: "A person in the case..." with a
+    /// typed name. Someone already in the case with that name is offered back (`existing`)
+    /// instead of making a twin; otherwise the person is added to the case (audited by the
+    /// vault) and the voice is decided as them, so they are a one-tap choice on every card
+    /// and voice prints and suggestions work for them.
+    pub fn speaker_name_person(
+        &self,
+        recording_id: &str,
+        voice: u32,
+        name: &str,
+    ) -> ApiResult<NamedPerson> {
+        let name = vault_core::check_person_name(name).map_err(|p| ApiError::invalid(p.words()))?;
+        self.with_vault_mut(|open| {
+            let r = open.vault.recording(recording_id)?;
+            if let Some(existing) = people_of(&open.vault)?
+                .into_iter()
+                .find(|p| vault_core::same_person_name(&p.name, &name))
+            {
+                return Ok(NamedPerson {
+                    card: card_in(&open.vault, &r)?,
+                    existing: Some(existing),
+                });
+            }
+            // The voice must be one she can decide before anyone is added.
+            let open_voice = open
+                .vault
+                .separation(recording_id)?
+                .filter(|(_, meta)| !meta.stale)
+                .is_some_and(|(sep, _)| sep.voices.iter().any(|v| v.voice == voice));
+            if !open_voice {
+                return Err(ApiError::not_found(
+                    "That voice is not in this recording any more. Open the recording again.",
+                ));
+            }
+            let person = open.vault.add_case_person(&name)?;
+            open.vault.decide_speaker(
+                recording_id,
+                voice,
+                Some(SpeakerChoice::Person {
+                    handle_key: person.key,
+                }),
+                false,
+            )?;
+            Ok(NamedPerson {
+                card: card_in(&open.vault, &r)?,
+                existing: None,
+            })
+        })
+    }
+
+    /// `person_rename(handle_key, name)`: fixes a typo in the name of a person she named
+    /// herself (audited by the vault). A name from her messages cannot be changed here.
+    pub fn person_rename(&self, handle_key: &str, name: &str) -> ApiResult<PersonChoice> {
+        if !vault_core::is_case_person_key(handle_key) {
+            return Err(ApiError::invalid(
+                "This name comes from your messages, so it can't be changed here.",
+            ));
+        }
+        let name = vault_core::check_person_name(name).map_err(|p| ApiError::invalid(p.words()))?;
+        self.with_vault_mut(|open| {
+            let p = open.vault.rename_case_person(handle_key, &name)?;
+            Ok(PersonChoice {
+                handle_key: p.key,
+                name: p.name,
+                messages: 0,
+                typed: true,
+            })
         })
     }
 }
@@ -1513,6 +1613,30 @@ pub async fn speaker_decide(
     .await
 }
 
+/// `speaker_name_person(recording_id, voice, name)`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn speaker_name_person(
+    core: CoreState<'_>,
+    recording_id: String,
+    voice: u32,
+    name: String,
+) -> ApiResult<NamedPerson> {
+    blocking(&core, move |c| {
+        c.speaker_name_person(&recording_id, voice, &name)
+    })
+    .await
+}
+
+/// `person_rename(handle_key, name)`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn person_rename(
+    core: CoreState<'_>,
+    handle_key: String,
+    name: String,
+) -> ApiResult<PersonChoice> {
+    blocking(&core, move |c| c.person_rename(&handle_key, &name)).await
+}
+
 /// `source_recordings(session)`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn source_recordings(
@@ -1640,6 +1764,7 @@ mod tests {
             handle_key: "h-alex".into(),
             name: "Alex Example".into(),
             messages: 0,
+            typed: false,
         }]
     }
 

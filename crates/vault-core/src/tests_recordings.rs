@@ -14,17 +14,19 @@ use crate::*;
 
 const PASS: &str = "correct horse battery";
 const ALEX: &str = "+15550100";
-const KITCHEN: &[u8] = b"ftypM4A fictional kitchen talk between Alex Example and Jordan Sample";
-const PICKUP: &[u8] = b"ftypM4A fictional pickup talk, Jordan Sample and Alex Example";
+pub(crate) const KITCHEN: &[u8] =
+    b"ftypM4A fictional kitchen talk between Alex Example and Jordan Sample";
+pub(crate) const PICKUP: &[u8] = b"ftypM4A fictional pickup talk, Jordan Sample and Alex Example";
 
-fn pass() -> SecretString {
+pub(crate) fn pass() -> SecretString {
     SecretString::from(PASS.to_string())
 }
 
-/// Drops the schema 6 tables (for downgrade helpers of earlier upgrade tests).
+/// Drops the schema 6 and 7 tables (for downgrade helpers of earlier upgrade tests).
 pub(crate) fn drop_schema_6_tables(conn: &Connection) {
     conn.execute_batch(
-        "DROP TABLE IF EXISTS voice_prints;
+        "DROP TABLE IF EXISTS case_people;
+         DROP TABLE IF EXISTS voice_prints;
          DROP TABLE IF EXISTS speaker_decisions;
          DROP TABLE IF EXISTS recording_times;
          DROP TABLE IF EXISTS speaker_separations;
@@ -43,7 +45,7 @@ fn vault(root: &Path) -> Vault {
     v
 }
 
-fn record(id: &str) -> ExtractionRecord {
+pub(crate) fn record(id: &str) -> ExtractionRecord {
     ExtractionRecord {
         id: id.into(),
         tool_name: "evidence-vault".into(),
@@ -62,7 +64,7 @@ fn record(id: &str) -> ExtractionRecord {
     }
 }
 
-fn new_recording(dir: &Path, name: &str, bytes: &[u8]) -> NewRecording {
+pub(crate) fn new_recording(dir: &Path, name: &str, bytes: &[u8]) -> NewRecording {
     fs::create_dir_all(dir).expect("dir");
     let path = dir.join(name);
     fs::write(&path, bytes).expect("write");
@@ -105,7 +107,7 @@ fn with_two(root: &Path) -> (Vault, String, String) {
     (v, s.added[0].clone(), s.added[1].clone())
 }
 
-fn transcript(text: &str) -> Transcript {
+pub(crate) fn transcript(text: &str) -> Transcript {
     Transcript {
         text: text.into(),
         language: Some("en".into()),
@@ -122,7 +124,7 @@ fn transcript(text: &str) -> Transcript {
     }
 }
 
-fn ids() -> SeparationIds {
+pub(crate) fn ids() -> SeparationIds {
     SeparationIds {
         transcript_model_id: "parakeet-v3-int8".into(),
         segmentation_id: "pyannote-segmentation-3.0".into(),
@@ -131,7 +133,7 @@ fn ids() -> SeparationIds {
     }
 }
 
-fn separation(centroids: [[f32; 3]; 2]) -> SpeakerSeparation {
+pub(crate) fn separation(centroids: [[f32; 3]; 2]) -> SpeakerSeparation {
     SpeakerSeparation {
         duration_ms: 4_000,
         voices: vec![
@@ -180,7 +182,7 @@ fn separation(centroids: [[f32; 3]; 2]) -> SpeakerSeparation {
 }
 
 /// Listens to a recording with a fake result: transcript plus a two-voice separation.
-fn listen(v: &mut Vault, id: &str, text: &str) {
+pub(crate) fn listen(v: &mut Vault, id: &str, text: &str) {
     let sep = separation([[0.9, 0.1, 0.0], [0.0, 0.2, 0.9]]);
     v.save_listening(id, &transcript(text), Some((&sep, &ids())))
         .expect("save listening");
@@ -728,7 +730,7 @@ fn schema_5_vault_is_upgraded_on_open() {
     assert_eq!(last.action, "schema_upgraded");
     let d: serde_json::Value = serde_json::from_str(&last.detail_json).expect("json");
     assert_eq!(d["from"], "5");
-    assert_eq!(d["to"], "6");
+    assert_eq!(d["to"], "7");
     assert_eq!(d["pre_upgrade_digest_matched"], true);
     assert!(d["recording_digest"].is_string() && d["speaker_digest"].is_string());
     assert!(v.recordings().expect("empty").is_empty());

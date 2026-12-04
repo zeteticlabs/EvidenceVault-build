@@ -297,6 +297,12 @@ pub fn recording_custody_json(r: &RecordingExhibit) -> Value {
                     }),
                     "decided_utc": d.map(|d| d.decided_utc),
                     "via_suggestion": d.map(|d| d.via_suggestion),
+                    // A person she named by typing on "Who is speaking?" (not a name from
+                    // her messages).
+                    "name_typed_by_case_owner": d.map(|d| matches!(
+                        &d.choice,
+                        SpeakerChoice::Person { handle_key } if vault_core::is_case_person_key(handle_key)
+                    )),
                 })
             })
             .collect();

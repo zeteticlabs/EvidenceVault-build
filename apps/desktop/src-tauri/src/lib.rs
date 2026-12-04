@@ -20,6 +20,9 @@ mod documents;
 pub mod error;
 mod export;
 mod overnight;
+/// The month pass's view of the recordings (tests: a FLAG on a turn of a person she named).
+#[doc(hidden)]
+pub use overnight::recording_texts;
 mod power;
 pub mod recordings;
 mod review;
@@ -282,6 +285,8 @@ pub fn run() {
             recordings::recordings_listen,
             recordings::recording_playback,
             recordings::recording_audio,
+            recordings::speaker_name_person,
+            recordings::person_rename,
         ])
         .build(tauri::generate_context!());
     let app = match app {

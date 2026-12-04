@@ -15,7 +15,12 @@ import {
   CONSENT_NOTE,
   LABELS_DONE_LINE,
   NO_VOICE_MEMOS,
+  PERSON_ADD_NOTE,
   addDoneWords,
+  addPersonLabel,
+  peopleOnCard,
+  personNameProblem,
+  samePersonName,
   choiceInput,
   listenBefore,
   parseTurnId,
@@ -246,6 +251,113 @@ describe("Who is speaking?", () => {
     expect(after.voices.find((x) => x.voice === v?.voice)?.decision).toBe("Me");
     const undone = await api.speakerDecide(id, v?.voice ?? 1, null, false);
     expect(undone.voices.find((x) => x.voice === v?.voice)?.decision).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// "A person in the case...": a person named by typing (contract change 2026-12-03)
+// ---------------------------------------------------------------------------
+
+describe("A person in the case…", () => {
+  const typedJordan = { handle_key: "person-1", name: "Jordan Sample", messages: 0, typed: true };
+  const noPeople = (voices: VoiceView[]) => card(voices, { people: [] });
+
+  it("names are checked in the vault's own plain words", () => {
+    expect(personNameProblem("")).toBe("Type the person's name.");
+    expect(personNameProblem("   \t ")).toBe("Type the person's name.");
+    expect(personNameProblem("a".repeat(81))).toBe("That name is too long. Use 80 letters or fewer.");
+    expect(personNameProblem("a".repeat(80))).toBeNull();
+    expect(personNameProblem("Me")).toBe("For your own voice, choose Me.");
+    for (const bad of ["Voice 2", "Someone else", "Not sure", "1234", "[S3]"]) {
+      expect(personNameProblem(bad)).toBe("Type the person's name, for example Alex Example.");
+    }
+    expect(personNameProblem("  Alex   Example ")).toBeNull();
+    expect(samePersonName("alex  EXAMPLE", "Alex Example")).toBe(true);
+    expect(samePersonName("", "")).toBe(false);
+  });
+
+  it("people she named come first as buttons; message people after, 3 at most", () => {
+    const handles = ["A", "B", "C", "D"].map((n, i) => ({ handle_key: `h${i}`, name: n, messages: 10 - i }));
+    const { buttons, more } = peopleOnCard([typedJordan, ...handles]);
+    expect(buttons.map((p) => p.name)).toEqual(["Jordan Sample", "A", "B", "C"]);
+    expect(more.map((p) => p.name)).toEqual(["D"]);
+    expect(addPersonLabel([], "  Jordan  Sample")).toBe("Add Jordan Sample");
+    expect(addPersonLabel([typedJordan], "jordan sample")).toBe("Use Jordan Sample");
+    expect(addPersonLabel([], "")).toBe("Add");
+  });
+
+  it("a case with no messages still offers the choice to name a person", () => {
+    const html = render(createElement(SpeakerCardView, { card: noPeople([voice(), voice({ voice: 2, label: "Voice 2" })]), tz: TZ, player: null, onCard: () => undefined }));
+    expect(html).toContain("A person in the case…");
+    expect(html).toMatch(/>Me<\/button>/);
+    expect(html).toContain("Someone else");
+    expect(html).toContain("Not sure");
+    expect(html).not.toContain("Alex Example");
+  });
+
+  it("the name field: 'Add <name>' and what adding does", () => {
+    const html = render(
+      createElement(SpeakerCardView, {
+        card: noPeople([voice(), voice({ voice: 2, label: "Voice 2" })]),
+        tz: TZ,
+        player: null,
+        onCard: () => undefined,
+        initialAdding: { voice: 2, name: "Jordan  Sample" },
+      }),
+    );
+    expect(html).toContain("Who is Voice 2? Type their name.");
+    expect(html).toContain("Add Jordan Sample");
+    expect(html).toContain(PERSON_ADD_NOTE);
+    expect(html).toContain('aria-expanded="true"');
+  });
+
+  it("someone already in the case is offered instead of a twin", () => {
+    const html = render(
+      createElement(SpeakerCardView, { card: card([voice({ voice: 2, label: "Voice 2" })]), tz: TZ, player: null, onCard: () => undefined, initialAdding: { voice: 2, name: "alex example" } }),
+    );
+    expect(html).toContain("Use Alex Example");
+    expect(html).toContain("Alex Example is already in your case.");
+    expect(html).not.toContain("Add alex example");
+  });
+
+  it("a voice named as a typed person can have the name fixed", () => {
+    const decided = voice({ voice: 2, label: "Jordan Sample", decision: { Person: { handle_key: "person-1", name: "Jordan Sample" } } });
+    const c = card([voice({ decision: "Me" }), decided], { people: [typedJordan] });
+    const html = render(createElement(SpeakerCardView, { card: c, tz: TZ, player: null, onCard: () => undefined }));
+    expect(html).toContain("Fix the name");
+    const fixing = render(createElement(SpeakerCardView, { card: c, tz: TZ, player: null, onCard: () => undefined, initialFixing: { voice: 2, name: "Jordan Sample" } }));
+    expect(fixing).toContain("Save the name");
+    expect(fixing).toContain('value="Jordan Sample"');
+    // A message person's name is not hers to change.
+    const handle = card([voice({ decision: { Person: { handle_key: "+15555550142", name: "Alex Example" } } })]);
+    expect(render(createElement(SpeakerCardView, { card: handle, tz: TZ, player: null, onCard: () => undefined }))).not.toContain("Fix the name");
+  });
+
+  it("through the backend: add, fix, no twin, and a suggestion on another recording", async () => {
+    setBackend(createMockBackend({ timeScale: 0.01, params: "people=none" }));
+    await api.acknowledgeDisclaimer();
+    await api.vaultOpen(SAMPLE, "example passphrase");
+    const dentist = (await api.speakersPending())[0];
+    const id = dentist?.recording.id ?? "";
+    expect(dentist?.people).toEqual([]);
+    await expect(api.speakerNamePerson(id, 2, "   ")).rejects.toMatchObject({ code: "InvalidInput", message: "Type the person's name." });
+    const named = await api.speakerNamePerson(id, 2, "Jordan  Smaple");
+    expect(named.existing).toBeNull();
+    const jordan = named.card.people[0];
+    expect(jordan?.typed).toBe(true);
+    expect(named.card.voices.find((v) => v.voice === 2)?.label).toBe("Jordan Smaple");
+    const fixed = await api.personRename(jordan?.handle_key ?? "", "Jordan Sample");
+    expect(fixed.name).toBe("Jordan Sample");
+    const again = await api.speakerCard(id);
+    expect(again.voices.find((v) => v.voice === 2)?.label).toBe("Jordan Sample");
+    const twin = await api.speakerNamePerson(id, 1, "jordan sample");
+    expect(twin.existing?.handle_key).toBe(jordan?.handle_key);
+    expect(twin.card.people.length).toBe(1);
+    expect(twin.card.voices.find((v) => v.voice === 1)?.decision).toBeNull();
+    // The other recording: undo its voice 2 and the typed person is suggested.
+    const soccer = await api.speakerDecide("rec-soccer", 2, null, false);
+    expect(soccer.people.map((p) => p.name)).toEqual(["Jordan Sample"]);
+    expect(soccer.voices.find((v) => v.voice === 2)?.suggestion?.words).toBe("Looks like Jordan Sample. Right?");
   });
 });
 

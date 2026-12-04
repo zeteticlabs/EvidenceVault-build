@@ -17,6 +17,7 @@ mod error;
 mod exhibit;
 pub mod hash;
 pub mod model;
+mod people;
 mod query;
 mod recordings;
 mod review;
@@ -32,6 +33,8 @@ pub mod testkit;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_people;
 #[cfg(test)]
 mod tests_phase2;
 #[cfg(test)]
@@ -54,6 +57,10 @@ pub use exhibit::{
     SelectionRole, TagCount,
 };
 pub use model::*;
+pub use people::{
+    CASE_PERSON_PREFIX, CasePerson, PERSON_NAME_MAX_CHARS, PersonNameProblem, check_person_name,
+    is_case_person_key, same_person_name, tidy_person_name,
+};
 pub use query::{MessageQuery, fts5_query_from_user};
 pub use recordings::{
     LabelledTurn, NewRecording, Recording, RecordingImportSummary, RecordingOrigin, RecordingTurns,

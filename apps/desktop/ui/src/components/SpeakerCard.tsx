@@ -1,17 +1,26 @@
 /**
  * "Who is speaking?" (docs/RECORDINGS.md section 1.4): one card per recording, one row per voice
  * with a short clip, how much it speaks, and four choices: Me, a person in the case, Someone
- * else, Not sure. A suggestion from earlier choices ("Looks like you. Right?") is never chosen
+ * else, Not sure. "A person in the case..." always offers a name field (a case with recordings
+ * but no messages from the other parent has nobody to pick yet): "Add Alex Example" puts her in
+ * the case for every later card, someone already in the case is offered instead of a twin, and
+ * a typed name can be fixed ("Fix the name"). A suggestion from earlier choices ("Looks like you. Right?") is never chosen
  * for her: its Yes stays "Play to check" until that voice's clip has played in this card. Every
  * choice has Undo until she leaves the card, and can be changed later on the recording's page.
  */
 import { useEffect, useId, useState } from "react";
 import { api } from "../api.ts";
-import type { ApiError, SpeakerCard, SpeakerChoiceInput, SpeakerChoiceView, VoiceView } from "../ipc-types.ts";
+import type { ApiError, PersonChoice, SpeakerCard, SpeakerChoiceInput, SpeakerChoiceView, VoiceView } from "../ipc-types.ts";
 import type { RecordingPlayerCore } from "../lib/player.ts";
 import {
   LABELS_DONE_LINE,
   NOT_HER_VOICE_LINE,
+  PERSON_ADD_NOTE,
+  addPersonLabel,
+  peopleOnCard,
+  personNameProblem,
+  personNamed,
+  tidyPersonName,
   notHerVoice,
   choiceInput,
   choiceLabel,
@@ -22,12 +31,8 @@ import {
   voicesShown,
 } from "../lib/recordings.ts";
 import { CheckIcon } from "./icons.tsx";
-import { MoreOptions } from "./Fold.tsx";
 import { ErrorBox } from "./ui.tsx";
 import { PlayGlyph, useRecordingPlayer } from "./RecordingPlayer.tsx";
-
-/** People shown as their own buttons; the rest sit behind "Someone else in the case...". */
-const PEOPLE_SHOWN = 3;
 
 export interface SpeakerCardProps {
   card: SpeakerCard;
@@ -41,6 +46,18 @@ export interface SpeakerCardProps {
   initialHeard?: number[];
   /** Shown under the "Done" line when every voice has a choice (e.g. "Next recording"). */
   after?: React.ReactNode;
+  /** "A person in the case..." open for this voice with this name typed (tests; normally closed). */
+  initialAdding?: { voice: number; name: string };
+  /** "Fix the name" open for this voice (tests; normally closed). */
+  initialFixing?: { voice: number; name: string };
+}
+
+/** The name field of "A person in the case..." or "Fix the name" for one voice. */
+interface NameDraft {
+  voice: number;
+  name: string;
+  /** Her words when the name cannot be used. */
+  error: string | null;
 }
 
 /** The card with its own player (Case home, the morning review). */
@@ -62,6 +79,8 @@ export function SpeakerCardView(props: SpeakerCardProps) {
   const [error, setError] = useState<ApiError | null>(null);
   const [clipAt, setClipAt] = useState<ReadonlyMap<number, number>>(new Map());
   const [naming, setNaming] = useState<{ voice: number; name: string } | null>(null);
+  const [adding, setAdding] = useState<NameDraft | null>(() => (props.initialAdding ? { ...props.initialAdding, error: null } : null));
+  const [fixing, setFixing] = useState<NameDraft | null>(() => (props.initialFixing ? { ...props.initialFixing, error: null } : null));
 
   useEffect(() => {
     if (!player) return;
@@ -79,23 +98,28 @@ export function SpeakerCardView(props: SpeakerCardProps) {
     if (c) void player?.playClip(String(v.voice), c.start_ms, c.end_ms);
   };
 
+  /** After a choice for `v`: Undo remembers what it had, the choices close. */
+  const chosen = (v: VoiceView, next: SpeakerCard, isUndo: boolean) => {
+    setUndo((m) => {
+      const n = new Map(m);
+      if (isUndo) n.delete(v.voice);
+      else if (!n.has(v.voice)) n.set(v.voice, v.decision);
+      return n;
+    });
+    setChanging((s) => {
+      const n = new Set(s);
+      n.delete(v.voice);
+      return n;
+    });
+    setAdding((a) => (a?.voice === v.voice ? null : a));
+    props.onCard(next);
+  };
+
   const decide = async (v: VoiceView, choice: SpeakerChoiceInput | null, via: boolean, isUndo = false) => {
     setBusy(v.voice);
     setError(null);
     try {
-      const next = await api.speakerDecide(card.recording.id, v.voice, choice, via);
-      setUndo((m) => {
-        const n = new Map(m);
-        if (isUndo) n.delete(v.voice);
-        else if (!n.has(v.voice)) n.set(v.voice, v.decision);
-        return n;
-      });
-      setChanging((s) => {
-        const n = new Set(s);
-        n.delete(v.voice);
-        return n;
-      });
-      props.onCard(next);
+      chosen(v, await api.speakerDecide(card.recording.id, v.voice, choice, via), isUndo);
     } catch (e) {
       setError(e as ApiError);
     } finally {
@@ -103,11 +127,68 @@ export function SpeakerCardView(props: SpeakerCardProps) {
     }
   };
 
+  /** "Add Alex Example" (or "Use Alex Example" for someone already in the case). */
+  const addPerson = async (v: VoiceView, typed: string) => {
+    const problem = personNameProblem(typed);
+    if (problem) {
+      setAdding({ voice: v.voice, name: typed, error: problem });
+      return;
+    }
+    const same = personNamed(card.people, typed);
+    if (same) {
+      await decide(v, { Person: { handle_key: same.handle_key } }, false);
+      return;
+    }
+    setBusy(v.voice);
+    setError(null);
+    try {
+      const r = await api.speakerNamePerson(card.recording.id, v.voice, tidyPersonName(typed));
+      if (r.existing) {
+        // Someone with that name is already in the case: offer them, never a twin.
+        props.onCard(r.card);
+        setAdding({ voice: v.voice, name: r.existing.name, error: null });
+      } else {
+        chosen(v, r.card, false);
+      }
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === "InvalidInput") setAdding({ voice: v.voice, name: typed, error: err.message });
+      else setError(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** "Fix the name" of a person she named herself. */
+  const fixName = async (v: VoiceView, person: PersonChoice, typed: string) => {
+    const problem = personNameProblem(typed);
+    if (problem) {
+      setFixing({ voice: v.voice, name: typed, error: problem });
+      return;
+    }
+    setBusy(v.voice);
+    setError(null);
+    try {
+      await api.personRename(person.handle_key, tidyPersonName(typed));
+      setFixing(null);
+      props.onCard(await api.speakerCard(card.recording.id));
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === "InvalidInput") setFixing({ voice: v.voice, name: typed, error: err.message });
+      else setError(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const { shown, hidden } = voicesShown(card.voices, showAll);
   const H = (props.level ?? 2) === 2 ? "h2" : "h3";
-  const people = card.people;
-  const first = people.slice(0, PEOPLE_SHOWN);
-  const more = people.slice(PEOPLE_SHOWN);
+  const { buttons: first, more } = peopleOnCard(card.people);
+  /** The person she named herself that a decision names, if any (their name can be fixed). */
+  const typedPerson = (d: SpeakerChoiceView | null): PersonChoice | null => {
+    if (d === null || typeof d !== "object" || !("Person" in d)) return null;
+    return card.people.find((p) => p.typed && p.handle_key === d.Person.handle_key) ?? null;
+  };
 
   return (
     <section className="card speaker-card" aria-labelledby={titleId}>
@@ -162,6 +243,14 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                       Change<span className="sr-only"> who Voice {v.voice} is</span>
                     </button>
                   )}
+                  {(() => {
+                    const p = typedPerson(v.decision);
+                    return p && fixing?.voice !== v.voice ? (
+                      <button type="button" className="btn btn-link btn-sm" onClick={() => setFixing({ voice: v.voice, name: p.name, error: null })}>
+                        Fix the name<span className="sr-only"> {p.name}</span>
+                      </button>
+                    ) : null;
+                  })()}
                   {typeof v.decision === "object" && "SomeoneElse" in v.decision && !v.decision.SomeoneElse.name && naming?.voice !== v.voice && (
                     <button type="button" className="btn btn-link btn-sm" onClick={() => setNaming({ voice: v.voice, name: "" })}>
                       Add a name
@@ -169,6 +258,50 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                   )}
                 </p>
               )}
+              {decided && fixing?.voice === v.voice && (() => {
+                const p = typedPerson(v.decision);
+                if (!p) return null;
+                const fieldId = `fix-${titleId}-${v.voice}`;
+                const errId = `fix-err-${titleId}-${v.voice}`;
+                return (
+                  <form
+                    className="voice-person"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void fixName(v, p, fixing.name);
+                    }}
+                  >
+                    <label className="voice-person-label" htmlFor={fieldId}>
+                      Fix the name
+                    </label>
+                    <div className="voice-person-row">
+                      <input
+                        id={fieldId}
+                        type="text"
+                        value={fixing.name}
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-invalid={fixing.error ? true : undefined}
+                        aria-describedby={fixing.error ? errId : undefined}
+                        onChange={(e) => setFixing({ voice: v.voice, name: e.target.value, error: null })}
+                        autoFocus
+                      />
+                      <button type="submit" className="btn btn-sm btn-primary" disabled={isBusy}>
+                        Save the name
+                      </button>
+                      <button type="button" className="btn btn-quiet btn-sm" onClick={() => setFixing(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                    {fixing.error && (
+                      <p className="text-critical voice-person-error" id={errId} role="alert">
+                        {fixing.error}
+                      </p>
+                    )}
+                    <p className="meta">The new name shows on every recording and in exhibits you make from now on.</p>
+                  </form>
+                );
+              })()}
               {naming?.voice === v.voice && (
                 <form
                   className="row voice-name"
@@ -230,12 +363,16 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                       {p.name}
                     </button>
                   ))}
-                  {more.length > 0 && (
-                    <MoreOptions
-                      label="Someone else in the case…"
-                      actions={more.map((p) => ({ label: p.name, onPress: () => void decide(v, { Person: { handle_key: p.handle_key } }, false) }))}
-                    />
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={isBusy}
+                    aria-expanded={adding?.voice === v.voice}
+                    aria-controls={`add-${titleId}-${v.voice}`}
+                    onClick={() => setAdding((a) => (a?.voice === v.voice ? null : { voice: v.voice, name: "", error: null }))}
+                  >
+                    A person in the case…
+                  </button>
                   <button type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void decide(v, { SomeoneElse: { name: null } }, false)}>
                     Someone else
                   </button>
@@ -244,6 +381,66 @@ export function SpeakerCardView(props: SpeakerCardProps) {
                   </button>
                 </div>
               )}
+              {!decided && !showSuggestion && adding?.voice === v.voice && (() => {
+                const fieldId = `add-name-${titleId}-${v.voice}`;
+                const errId = `add-err-${titleId}-${v.voice}`;
+                const same = personNamed(card.people, adding.name);
+                return (
+                  <form
+                    id={`add-${titleId}-${v.voice}`}
+                    className="voice-person"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void addPerson(v, adding.name);
+                    }}
+                  >
+                    <label className="voice-person-label" htmlFor={fieldId}>
+                      Who is Voice {v.voice}? Type their name.
+                    </label>
+                    <div className="voice-person-row">
+                      <input
+                        id={fieldId}
+                        type="text"
+                        value={adding.name}
+                        placeholder="For example, Alex Example"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-invalid={adding.error ? true : undefined}
+                        aria-describedby={adding.error ? errId : undefined}
+                        onChange={(e) => setAdding({ voice: v.voice, name: e.target.value, error: null })}
+                        autoFocus
+                      />
+                      <button type="submit" className="btn btn-sm btn-primary voice-person-add" disabled={isBusy || tidyPersonName(adding.name) === ""}>
+                        {addPersonLabel(card.people, adding.name)}
+                      </button>
+                      <button type="button" className="btn btn-quiet btn-sm" onClick={() => setAdding(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                    {adding.error ? (
+                      <p className="text-critical voice-person-error" id={errId} role="alert">
+                        {adding.error}
+                      </p>
+                    ) : same ? (
+                      <p className="meta" role="status">
+                        {same.name} is already in your case.
+                      </p>
+                    ) : (
+                      <p className="meta">{PERSON_ADD_NOTE}</p>
+                    )}
+                    {more.length > 0 && (
+                      <div className="voice-person-more" role="group" aria-label="Others in your case">
+                        <span className="meta">Or choose:</span>
+                        {more.map((p) => (
+                          <button key={p.handle_key} type="button" className="btn btn-sm" disabled={isBusy} onClick={() => void decide(v, { Person: { handle_key: p.handle_key } }, false)}>
+                            {p.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </form>
+                );
+              })()}
             </li>
           );
         })}

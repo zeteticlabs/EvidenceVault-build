@@ -23,6 +23,8 @@ import type {
   RecordingDetail,
   RecordingSummary,
   SourceRecordings,
+  NamedPerson,
+  PersonChoice,
   SpeakerCard,
   SpeakerChoiceInput,
   TranscribeStatus,
@@ -283,6 +285,11 @@ export const api = {
   /** `choice: null` undoes her choice for that voice. */
   speakerDecide: (recording_id: string, voice: number, choice: SpeakerChoiceInput | null, via_suggestion: boolean): Promise<SpeakerCard> =>
     call("speaker_decide", { recording_id, voice, choice, via_suggestion }),
+  /** "A person in the case...": a typed name for a voice (see `NamedPerson`). */
+  speakerNamePerson: (recording_id: string, voice: number, name: string): Promise<NamedPerson> =>
+    call("speaker_name_person", { recording_id, voice, name }),
+  /** Fixes a typo in the name of a person she named herself. */
+  personRename: (handle_key: string, name: string): Promise<PersonChoice> => call("person_rename", { handle_key, name }),
 
   /** Subscribes to a backend event. */
   async on<E extends EventName>(event: E, cb: (payload: Events[E]) => void): Promise<Unlisten> {

@@ -142,7 +142,7 @@ fn new_vault_is_schema_4() {
             |r| r.get(0),
         )
         .expect("version");
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
     assert!(v.verify().expect("verify").is_ok());
 }
 
@@ -164,7 +164,7 @@ fn schema_2_vault_is_upgraded_on_open() {
     assert_eq!(last.action, "schema_upgraded");
     let detail: serde_json::Value = serde_json::from_str(&last.detail_json).expect("json");
     assert_eq!(detail["from"], "2");
-    assert_eq!(detail["to"], "6");
+    assert_eq!(detail["to"], "7");
 
     // Phase 1 message digests still verify; the new fields read as "not recorded".
     let report = v.verify().expect("verify");

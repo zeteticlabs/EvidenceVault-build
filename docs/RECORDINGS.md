@@ -124,9 +124,10 @@ review, and at the top of the recording's page. One card per recording:
 - One row per voice ("Voice 1", "Voice 2", in order of first appearance): a play button for
   its clip (about 8 s, section 4.5; "Play another bit" plays its next clip), how much it
   speaks ("speaks for 18 min"), and four choices: **Me**, **<the person in the case>**
-  (one button per person the case holds messages with, the most messages first, at most 3,
-  then "Someone else in the case..." as a menu), **Someone else** (optional name field),
-  **Not sure**.
+  (one button per person she named herself, then per person the case holds messages with, the
+  most messages first, at most 3, then **"A person in the case..."**, always shown: a name
+  field, "Add <name>", and the other people in the case; see the 2026-12-03 change "A person in
+  the case"), **Someone else** (optional name field), **Not sure**.
 - A suggestion from earlier confirmations (section 4.6) shows as "Looks like you. Right?" or
   "Looks like Alex Example. Right?" with **Yes** and **No** (shows the four choices). Never
   pre-selected without her tap. Because a suggestion is a machine guess that ends up in an
@@ -1022,6 +1023,8 @@ Changed existing types (`types.rs` unless noted):
 | `speakers_pending` | `{}` | `SpeakerCard[]` | recordings whose voices are not all decided, newest first |
 | `speaker_card` | `{ recording_id }` | `SpeakerCard` | |
 | `speaker_decide` | `{ recording_id, voice, choice: SpeakerChoiceInput \| null, via_suggestion }` | `SpeakerCard` | null undoes |
+| `speaker_name_person` | `{ recording_id, voice, name }` | `NamedPerson` | "A person in the case...": adds the typed person and decides the voice (2026-12-03 change) |
+| `person_rename` | `{ handle_key, name }` | `PersonChoice` | fixes a typed person's name (2026-12-03 change) |
 
 All return `{code, message}` errors as today; codes: `not_found`, `too_long`,
 `speakers_missing`, `model_missing`, `unsupported_audio`, `decode`, `busy`, `locked`.
@@ -1151,8 +1154,9 @@ Measured (run 47216741265, 2026-12-03): quick turns passed the two-voice bar (8 
 96.8% of speech time). The hour-long file (59.4 min, 480 turns) kept 480 of 480 turns and
 98.3% of speech time on the right voice, took 919 s end to end (7.2 s per audio minute to
 listen, 8.2 s to tell voices apart: linear with length) and peaked at 1401 MB. The
-same-gender test in that run compared one voice with itself (fixed since); see the next run's
-`bench.json`.
+same-gender test in that run compared one voice with itself (fixed since). Run 47230380670
+(c85a8ea) measured two different male voices (David and Mark): 8 of 8 turns and 92.6% of speech
+time on the right voice.
 
 Unit tests of the pure parts (`speakers.rs`, `ingest-recordings`, vault-core, case-review,
 case-assistant, export-engine) need no model and run in the `cargo test` job (and locally under
@@ -1245,3 +1249,60 @@ section 0's limits).
   `speakers_attribution`, `recordings_total`, `recordings_listened`; downloading or importing
   the speech files also brings the speaker files, and removing them removes both. Test-only:
   vault-core `testkit_execute(sql)` (feature `testkit`) to tamper with a test vault.
+
+- 2026-12-03 ("A person in the case", BACKEND and UI together, one builder): a case with
+  recordings but no messages from the other parent had nobody to pick on "Who is speaking?", so
+  the other parent's words became "Someone else: Alex": no FLAG in Patterns, no role or pronoun
+  in Ask, "Someone else" in the exhibit, and no voice print. Now:
+  - **What she sees (1.4).** "A person in the case..." is always among the choices (it replaces
+    the "Someone else in the case..." menu). It opens a name field under the choices: "Who is
+    Voice 2? Type their name.", the button **"Add Alex Example"** (disabled while empty), Cancel,
+    the line "They become a choice on every recording in this case.", and "Or choose:" with the
+    people not shown as buttons. People she named come first as one-tap buttons on every later
+    card (all of them, then at most 3 message people). A typed name that someone in the case
+    already has turns the button into **"Use Alex Example"** with "Alex Example is already in
+    your case." (never a twin; the backend offers the same back as `existing`). Names refused
+    in plain words: "Type the person's name." (empty or spaces), "That name is too long. Use 80
+    letters or fewer.", "For your own voice, choose Me." (me/you/I), "Type the person's name,
+    for example Alex Example." (no letter, "Voice 2", "Someone else...", "Not sure...",
+    brackets: words that would read like an unconfirmed voice). A voice named as a typed person
+    shows **"Fix the name"** (a field with "Save the name"; "The new name shows on every
+    recording and in exhibits you make from now on."). Undo works as for every choice; the
+    person stays in the case.
+  - **Vault schema 7 (3).** `case_people (key TEXT PRIMARY KEY /* "person-<uuid v4>" */, name
+    TEXT NOT NULL, added_utc TEXT NOT NULL)`, `UPGRADE_6_TO_7` (no existing row changed; the
+    upgrade first checks the raw, transcript, review, recording and speaker digests and records
+    `schema_upgraded {from: "6", to: "7", pre_upgrade_digest_matched, ...}`). An overlay like her
+    decisions, never the raw `handles` table (no extraction record is made up, `raw_digest` is
+    untouched, a typed person is never merged with a handle, also not when she later imports
+    messages from the same person). `add_case_person(name)` audits `case_person_added {key,
+    name}`, `rename_case_person(key, name)` audits `case_person_renamed {key, previous_name,
+    name}` (same name: nothing written), each write and its event in one transaction; both refuse
+    a bad name or a name someone else in the case has. `decide_speaker` accepts
+    `SpeakerChoice::Person { handle_key }` with either a handle key or a typed person's key, so
+    voice prints (`who_key` `"handle:person-<uuid>"`) and suggestions ("Looks like Alex Example.
+    Right?") work unchanged. `person_names()` (handles and typed people) is what every reader of
+    a speaker's name now uses: the desktop speaker card and recording page, the overnight month
+    pass (so `may_flag` and `check_batch` accept a FLAG on that person's turn), Ask (`Names`, so
+    `recording_quote_ok` accepts "Alex Example said ..." for their turn and refuses it for hers),
+    and exhibits (speaker key "Voice 2: Alex Example (confirmed by the case owner on ...)").
+    `verify()` replays `case_person_added` / `case_person_renamed` and compares `case_people`
+    both ways: `case_people_checked`, `case_people_mismatched: Vec<String>` (keys; part of
+    `is_ok()`).
+  - **IPC (6).** `PersonChoice.typed: bool` (`#[serde(default)]`; typed people first in
+    `SpeakerCard.people`). New commands `speaker_name_person { recording_id, voice, name } ->
+    NamedPerson { card: SpeakerCard, existing: Option<PersonChoice> }` (adds the person and
+    decides the voice as them; with `existing` set nothing was added or decided) and
+    `person_rename { handle_key, name } -> PersonChoice` (typed people only; a message person:
+    "This name comes from your messages, so it can't be changed here."). Errors `InvalidInput`
+    with the words above.
+  - **Custody JSON (5.3).** Each voice gains `name_typed_by_case_owner: bool` (true for a typed
+    person). No other export change.
+  - Tests: vault-core `tests_people.rs` (add, prints, words, no twin of a handle, rename audited,
+    tamper: changed, deleted and extra rows, upgrade 6 -> 7 and tampering before it); desktop
+    `tests/recordings.rs` `a_recordings_only_case_names_a_person_by_typing` (the card, plain
+    words, add with a typo and fix it, no twin, suggestion on the second recording, exhibit
+    speaker key and custody, a FLAG accepted by `check_batch`, Ask verify kept for their turn
+    and dropped for hers, `verify()` red after the name is changed); vitest "A person in the
+    case..." (words, buttons, the field, "Use ...", "Fix the name", the mock backend). Mock:
+    `&people=none` hides the message people.
